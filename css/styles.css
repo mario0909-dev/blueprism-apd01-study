@@ -210,3 +210,15 @@ section.card { overflow-x: auto; }
   border-radius: 12px; font-weight: 600; transition: transform .25s; z-index: 50; max-width: 90vw; }
 .toast.show { transform: translate(-50%, 0); }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+/* Level test */
+.btn.dk.on { background: var(--bad); color: #fff; border-color: var(--bad); }
+.dk-note { color: var(--bad); font-weight: 600; margin: .6rem 0 0; }
+.chip-cta { background: var(--primary); color: var(--primary-ink); font-weight: 600; }
+.delta { font-size: .85rem; font-weight: 700; margin-left: .4rem; }
+.delta.up { color: var(--good); } .delta.down { color: var(--bad); }
+.st { display: inline-block; font-size: .8rem; font-weight: 700; padding: .1rem .5rem; border-radius: 99px; background: var(--surface-2); }
+.st.good { color: var(--good); } .st.mid { color: var(--mid); } .st.bad { color: var(--bad); }
+.lvl-table .dom-row td { font-weight: 700; color: var(--muted); background: var(--surface-2); }
+.lvl-table td a { color: inherit; text-decoration: none; }
+.prio li { margin: .35rem 0; }

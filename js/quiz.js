@@ -1,6 +1,8 @@
 /* Quiz engine: practice mode (instant feedback) and exam mode (timer, flags, results). */
 (function () {
   var ACTIVE_KEY = 'apd01:active';
+  var LEVEL_KEY = 'apd01:level-active';
+  function keyFor(mode) { return mode === 'level' ? LEVEL_KEY : ACTIVE_KEY; }
 
   function shuffle(a) {
     a = a.slice();
@@ -40,10 +42,11 @@
   }
 
   function Quiz(opts) {
-    this.mode = opts.mode; // 'practice' | 'exam'
+    this.mode = opts.mode; // 'practice' | 'exam' | 'level' (diagnostic: no timer, no feedback, "No lo sé")
+    this.variant = opts.variant || '';
     this.title = opts.title || '';
     this.items = (opts.items || opts.questions.map(function (q) {
-      return { id: q.id, perm: shuffle(range(q.options.length)), sel: [], checked: false, flag: false };
+      return { id: q.id, perm: shuffle(range(q.options.length)), sel: [], checked: false, flag: false, dk: false };
     }));
     this.idx = opts.idx || 0;
     this.started = opts.started || Date.now();
@@ -56,15 +59,15 @@
   Quiz.prototype.q = function (i) { return APD.db.qById[this.items[i].id]; };
 
   Quiz.prototype.persist = function () {
-    if (this.mode !== 'exam' || this.finished) return;
-    localStorage.setItem(ACTIVE_KEY, JSON.stringify({
-      mode: this.mode, title: this.title, items: this.items, idx: this.idx, started: this.started, limitMs: this.limitMs
+    if (this.mode === 'practice' || this.finished) return;
+    localStorage.setItem(keyFor(this.mode), JSON.stringify({
+      mode: this.mode, variant: this.variant, title: this.title, items: this.items, idx: this.idx, started: this.started, limitMs: this.limitMs
     }));
   };
-  Quiz.clearActive = function () { localStorage.removeItem(ACTIVE_KEY); };
-  Quiz.loadActive = function () {
+  Quiz.clearActive = function (mode) { localStorage.removeItem(keyFor(mode || 'exam')); };
+  Quiz.loadActive = function (mode) {
     try {
-      var s = JSON.parse(localStorage.getItem(ACTIVE_KEY) || 'null');
+      var s = JSON.parse(localStorage.getItem(keyFor(mode || 'exam')) || 'null');
       if (!s || !s.items || !s.items.every(function (it) { return APD.db.qById[it.id]; })) return null;
       return s;
     } catch (e) { return null; }
@@ -79,8 +82,8 @@
   Quiz.prototype.mount = function (root) {
     this.root = root;
     var self = this;
-    if (this.mode === 'exam') {
-      this.timer = setInterval(function () { self.tick(); }, 1000);
+    if (this.mode !== 'practice') {
+      if (this.limitMs) this.timer = setInterval(function () { self.tick(); }, 1000);
       this._vis = function () { self.persist(); };
       window.addEventListener('beforeunload', this._vis);
     }
@@ -95,7 +98,7 @@
   Quiz.prototype.remaining = function () { return Math.max(0, this.limitMs - (Date.now() - this.started)); };
 
   Quiz.prototype.tick = function () {
-    if (this.finished) return;
+    if (this.finished || !this.limitMs) return;
     var el = this.root.querySelector('#qTimer');
     var r = this.remaining();
     if (el) {
@@ -148,6 +151,9 @@
     }
     body += '</article>';
 
+    if (this.mode === 'level') {
+      body = body.replace('</article>', (it.dk ? '<p class="dk-note">Marcada como «No lo sé».</p>' : '') + '</article>');
+    }
     var nav = '<div class="quiz-nav">';
     if (this.mode === 'practice') {
       nav += '<button class="btn btn-ghost" data-act="exit">Salir</button>';
@@ -155,17 +161,19 @@
       else nav += '<button class="btn btn-primary" data-act="next">' + (i === this.items.length - 1 ? 'Ver resultado' : 'Siguiente') + '</button>';
     } else {
       nav += '<button class="btn btn-ghost" data-act="prev"' + (i === 0 ? ' disabled' : '') + '>← Anterior</button>' +
-        '<button class="btn btn-ghost flag' + (it.flag ? ' on' : '') + '" data-act="flag">⚑ ' + (it.flag ? 'Marcada' : 'Marcar') + '</button>' +
+        (this.mode === 'level'
+          ? '<button class="btn btn-ghost dk' + (it.dk ? ' on' : '') + '" data-act="dk" title="Mejor que adivinar: así el diagnóstico es fiable">No lo sé</button>'
+          : '<button class="btn btn-ghost flag' + (it.flag ? ' on' : '') + '" data-act="flag">⚑ ' + (it.flag ? 'Marcada' : 'Marcar') + '</button>') +
         (i < this.items.length - 1 ? '<button class="btn btn-primary" data-act="next">Siguiente →</button>'
                                    : '<button class="btn btn-primary" data-act="review">Revisar y entregar</button>');
     }
     nav += '</div>';
 
     var grid = '';
-    if (this.mode === 'exam') {
+    if (this.mode !== 'practice') {
       grid = '<details class="navgrid-wrap"' + (this._gridOpen ? ' open' : '') + '><summary>Mapa de preguntas</summary><div class="navgrid">' +
         this.items.map(function (x, k) {
-          return '<button class="' + (k === i ? 'cur ' : '') + (x.sel.length ? 'ans ' : '') + (x.flag ? 'flg' : '') + '" data-go="' + k + '">' + (k + 1) + '</button>';
+          return '<button class="' + (k === i ? 'cur ' : '') + (x.sel.length || x.dk ? 'ans ' : '') + (x.flag || x.dk ? 'flg' : '') + '" data-go="' + k + '">' + (k + 1) + '</button>';
         }).join('') + '</div></details>';
     }
 
@@ -216,6 +224,7 @@
       var p = it.sel.indexOf(k);
       if (p === -1) it.sel.push(k); else it.sel.splice(p, 1);
     } else it.sel = [k];
+    it.dk = false;
     this.persist();
     this.render();
   };
@@ -236,6 +245,12 @@
       else { this.finished = true; this.render(); }
     } else if (a === 'prev') {
       if (this.idx > 0) { this.idx--; this.render(); }
+    } else if (a === 'dk') {
+      var cur = this.items[this.idx];
+      cur.dk = !cur.dk; if (cur.dk) cur.sel = [];
+      this.persist();
+      if (cur.dk && this.idx < this.items.length - 1) { this.idx++; window.scrollTo(0, 0); }
+      this.render();
     } else if (a === 'flag') {
       this.items[this.idx].flag = !this.items[this.idx].flag; this.persist(); this.render();
     } else if (a === 'exit') {
@@ -248,16 +263,18 @@
 
   Quiz.prototype.renderReview = function () {
     var self = this;
-    var un = this.items.filter(function (x) { return !x.sel.length; }).length;
-    var fl = this.items.filter(function (x) { return x.flag; }).length;
-    this.root.innerHTML = '<div class="quiz"><div class="quiz-head"><h2>Revisión antes de entregar</h2><span class="timer" id="qTimer">--:--</span></div>' +
-      '<div class="card"><p>Sin responder: <b>' + un + '</b> · Marcadas para revisar: <b>' + fl + '</b></p>' +
+    var lvl = this.mode === 'level';
+    var un = this.items.filter(function (x) { return !x.sel.length && !x.dk; }).length;
+    var fl = this.items.filter(function (x) { return lvl ? x.dk : x.flag; }).length;
+    this.root.innerHTML = '<div class="quiz"><div class="quiz-head"><h2>Revisión antes de entregar</h2>' + (lvl ? '' : '<span class="timer" id="qTimer">--:--</span>') + '</div>' +
+      '<div class="card"><p>Sin responder: <b>' + un + '</b> · ' + (lvl ? '«No lo sé»' : 'Marcadas para revisar') + ': <b>' + fl + '</b></p>' +
       '<div class="navgrid">' + this.items.map(function (x, k) {
-        return '<button class="' + (x.sel.length ? 'ans ' : '') + (x.flag ? 'flg' : '') + '" data-go="' + k + '">' + (k + 1) + '</button>';
+        return '<button class="' + (x.sel.length || x.dk ? 'ans ' : '') + (x.flag || x.dk ? 'flg' : '') + '" data-go="' + k + '">' + (k + 1) + '</button>';
       }).join('') + '</div>' +
-      '<p class="muted small">En el examen real no se penalizan los fallos: no dejes ninguna en blanco.</p></div>' +
+      '<p class="muted small">' + (lvl ? 'Las que dejes sin responder cuentan como «No lo sé». En la prueba de nivel es mejor reconocer que no lo sabes que adivinar.'
+                                      : 'En el examen real no se penalizan los fallos: no dejes ninguna en blanco.') + '</p></div>' +
       '<div class="quiz-nav"><button class="btn btn-ghost" data-go="' + (this.items.length - 1) + '">Volver</button>' +
-      '<button class="btn btn-primary" id="submitExam">Entregar examen</button></div></div>';
+      '<button class="btn btn-primary" id="submitExam">' + (lvl ? 'Ver mi diagnóstico' : 'Entregar examen') + '</button></div></div>';
     this.root.querySelectorAll('[data-go]').forEach(function (b) {
       b.addEventListener('click', function () { self.idx = +b.dataset.go; self.render(); });
     });
@@ -270,7 +287,21 @@
     var self = this;
     this.finished = true;
     this.destroy();
-    Quiz.clearActive();
+    Quiz.clearActive(this.mode);
+    if (this.mode === 'level') {
+      var mins = Math.round((Date.now() - this.started) / 60000);
+      var items = this.items.map(function (it, k) {
+        var q = self.q(k), ok = !it.dk && it.sel.length > 0 && self.isCorrect(k);
+        APD.store.recordAnswer(q.id, ok);
+        return { id: q.id, o: q.objective, d: q.domain, diff: q.difficulty || 2, ok: ok, dk: it.dk || !it.sel.length,
+                 given: it.sel.map(function (s) { return it.perm[s]; }) };
+      });
+      this.levelRec = { at: Date.now(), mins: mins, variant: this.variant, items: items };
+      APD.store.addLevel(this.levelRec);
+      this.render();
+      window.scrollTo(0, 0);
+      return;
+    }
     var byDomain = {};
     APD.DOMAINS.forEach(function (d) { byDomain[d.id] = [0, 0]; });
     var correct = 0;
@@ -291,6 +322,10 @@
 
   Quiz.prototype.renderResults = function () {
     var self = this;
+    if (this.mode === 'level') {
+      if (this.levelRec) return APD.renderLevelReport(this.root, this.levelRec, { fresh: true });
+      return this.onExit && this.onExit();
+    }
     var done = this.items.map(function (it, k) { return { it: it, k: k, q: self.q(k) }; })
       .filter(function (x) { return self.mode === 'exam' || x.it.checked; });
     var ok = done.filter(function (x) { return self.isCorrect(x.k); }).length;

@@ -13,6 +13,7 @@
       labs: {},      // labKey -> ts
       cards: {},     // cardKey -> { box, due }
       exams: [],     // { at, mins, total, correct, byDomain: {OD:[ok,n]...}, items:[{id, given:[...], ok}] }
+      levels: [],    // diagnostic tests: { at, mins, variant, items:[{id, o, d, diff, ok, dk, given}] }
       days: {},      // 'YYYY-MM-DD' -> count of activities
       settings: { theme: 'auto', examDate: '', extraTime: false, hoursPerWeek: 5 }
     };
@@ -86,6 +87,7 @@
     cardDue: function (key) { var c = state.cards[key]; return !c || c.due <= Date.now(); },
 
     addExam: function (rec) { state.exams.push(rec); touchDay(); save(); },
+    addLevel: function (rec) { state.levels.push(rec); touchDay(); save(); },
 
     streakDays: function () {
       var n = 0, d = new Date();

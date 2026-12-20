@@ -92,6 +92,11 @@
           (days !== null && days >= 0 ? '<span class="chip">📅 ' + days + ' días para el examen</span>' : '<a class="chip" href="#/plan">📅 Fija la fecha del examen</a>') +
           '<span class="chip">🔥 Racha: ' + streak + ' día' + (streak === 1 ? '' : 's') + '</span>' +
           '<span class="chip">❓ ' + db.questions.length + ' preguntas</span>' +
+          (function () {
+            var lv = APD.store.get().levels || [], l = lv[lv.length - 1];
+            if (!l) return '<a class="chip chip-cta" href="#/nivel">🎯 Haz la prueba de nivel</a>';
+            return '<a class="chip" href="#/nivel/informe/' + (lv.length - 1) + '">🎯 Nivel: ' + pct(APD.levelAnalyse(l).overall) + ' (' + fmtDate(l.at) + ')</a>';
+          })() +
         '</div></div>' +
       '</section>' +
       '<div class="grid3">' +

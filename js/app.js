@@ -1,5 +1,5 @@
 /* App shell: router, theme, install prompt, service worker. */
-window.APP_VERSION = '1.0.0';
+window.APP_VERSION = '1.1.0';
 (function () {
   var main = document.getElementById('main');
   var sidebar = document.getElementById('sidebar');
@@ -54,7 +54,7 @@ window.APP_VERSION = '1.0.0';
   APD.route = function (forceHash) {
     if (forceHash && forceHash !== location.hash) { location.hash = forceHash; return; }
     if (APD.currentQuiz) {
-      if (APD.currentQuiz.mode === 'exam' && !APD.currentQuiz.finished) APD.currentQuiz.persist();
+      if (APD.currentQuiz.mode !== 'practice' && !APD.currentQuiz.finished) APD.currentQuiz.persist();
       APD.currentQuiz.destroy(); APD.currentQuiz = null;
     }
     var parts = (location.hash.replace(/^#\/?/, '') || '').split('/').filter(Boolean).map(decodeURIComponent);

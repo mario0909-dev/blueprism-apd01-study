@@ -1,8 +1,8 @@
 /* Service worker: app shell cache-first, content (data/*.json) network-first so updates arrive. */
-var VERSION = 'apd01-v1.0.0';
+var VERSION = 'apd01-v1.1.0';
 var SHELL = [
   './', 'index.html', 'css/styles.css', 'manifest.webmanifest',
-  'js/config.js', 'js/md.js', 'js/store.js', 'js/data.js', 'js/views.js', 'js/quiz.js', 'js/app.js',
+  'js/config.js', 'js/md.js', 'js/store.js', 'js/data.js', 'js/views.js', 'js/quiz.js', 'js/level.js', 'js/app.js',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png',
   'data/object-dev.json', 'data/work-queues.json', 'data/exceptions-logging.json', 'data/credentials-security.json',
   'data/apis.json', 'data/expressions-code.json', 'data/solution-design.json'
