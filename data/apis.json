@@ -1,0 +1,1677 @@
+{
+  "cluster": "apis",
+  "title_es": "Blue Prism API (REST) y Web API Services",
+  "objectives": [
+    "2.1",
+    "2.2"
+  ],
+  "summary": [
+    {
+      "objective": "2.1",
+      "title_es": "Blue Prism API (RESTful API de v7): arquitectura, autenticación y operaciones",
+      "body_md": "### Qué es la Blue Prism API\nLa **Blue Prism API** es una interfaz **RESTful** introducida con Blue Prism v7. Ofrece una interfaz común para que componentes como **Blue Prism Hub** (y su plugin **Control Room** basado en navegador) se conecten a la base de datos de Blue Prism, y además expone capacidades predefinidas para que soluciones propias interactúen con Blue Prism de forma programática: consultar sesiones, work queues y schedules, gestionar schedules y **añadir items a Work Queues**.\n\n### Arquitectura e instalación\n- Se instala con un **MSI propio (Blue Prism API)** cuya versión debe coincidir con la del entorno Blue Prism.\n- Se ejecuta como **sitio web en IIS** (sitio y application pool *Blue Prism API*), en un servidor con **conexión de baja latencia a la base de datos** de Blue Prism.\n- **No tiene base de datos propia**: usa la base de datos de Blue Prism. Con Windows Authentication, la identidad del application pool debe ser una cuenta con acceso a la BD (`db_datareader` y `db_datawriter`).\n- Necesita un **certificado SSL**; la identidad del application pool necesita permiso de lectura sobre su clave privada. Hace falta un registro **DNS** para la URL de la API.\n- El instalador propone por defecto el host `bpapi.localhost`, puerto **443** y **SNI** activado para evitar choques con Hub o el Digital Worker API. Desde 7.4 se admiten varias instancias de la API.\n- Según la documentación de infraestructura, **no está soportada en alta disponibilidad (HA)** y puede convivir en el servidor de Hub.\n- Si los encryption schemes están en el **application server** (server-based encryption), hay que configurar `BPServerConfigName` en el `web.config` de la API (sensible a mayúsculas) y dar acceso a `Automate.config`. Ojo: con encriptación basada en servidor **no se soporta el cifrado a nivel de cola** a través de la API; los endpoints de items solo funcionan con colas sin cifrar o con claves almacenadas en base de datos.\n\n### Autenticación: OAuth 2.0 Client Credentials\n- La API depende del **Authentication Server** (instalado con el instalador de **Hub**, 4.6+). En **7.6** aparece además **Identity Server** como alternativa para entornos *Enterprise-only* (sin Hub).\n- Se crea una **service account** en Hub: *Settings > User Management > Service accounts > Add account*, con ID (client ID), nombre y el permiso **Blue Prism API**. El **secret** se muestra al crearla (cópialo); si se pierde, **Regenerate secret**. En 7.3 y anteriores un `+` en el secret debe enviarse como `%2B`.\n- Token: `POST https://<authenticationserverhostname>/connect/token` con `content-type: application/x-www-form-urlencoded` y `grant_type=client_credentials`, `client_id`, `client_secret`.\n- Cada llamada a la API lleva la cabecera `Authorization: Bearer <access_token>` (JWT emitido por el Authentication Server). El OpenAPI declara los scopes `bp-api` y `bpserver`.\n- En el cliente interactivo: *System > Security - Users* > menú > **Synchronize users with Authentication Server**; luego se asignan **roles** a la service account como a cualquier usuario. Los permisos de la API **salen de los roles de Blue Prism**. Si cambias el rol, **recicla el application pool** de la API para aplicar el cambio al momento.\n- La service account **solo puede hacer acciones de API**, no inicia sesión en el cliente; trátala como cuenta segura y audita su uso.\n- `AllowedOrigins` en `appsettings.json` del Authentication Server: solo si expones la API fuera (p. ej. Swagger o apps de terceros).\n\n### Swagger / OpenAPI\n- **Swagger UI está deshabilitado por defecto**: se activa con la propiedad `Swagger.Enable = true` en el `web.config` (descifrar con `aspnet_regiis -pdf`, editar y volver a cifrar con `-pef`). URL: `https://[host]:[puerto]/swagger/ui/index`.\n- La referencia OpenAPI 3.0.3 de cada versión está publicada en la documentación; también hay una colección Postman en Digital Exchange.\n\n### Rutas y recursos principales (prefijo `/api/v7/`)\n| Recurso | Operaciones clave |\n|---|---|\n| Work queues | `GET /workqueues`, `POST /workqueues`, `GET/PATCH/DELETE /workqueues/{id}` |\n| Items | `GET /workqueues/{id}/items` (filtros y paginación), `POST /workqueues/{id}/items/batch` (crear; el antiguo `POST .../items` está **deprecated**), `GET .../items/{itemId}`, `POST .../items/{itemId}/attempts` (**forzar reintento**) |\n| Environment variables | `GET`, `POST`, `PATCH /environmentvariables/{id}` (JSON Patch), `DELETE`, `.../references` |\n| Sessions | `GET /sessions`, `POST /sessions` (processId + resourceId), `PATCH /sessions/{id}` (status), `DELETE /sessions/{id}` (solo **pending**), `.../parameters`, `.../logs` |\n| Resources | `GET /resources`, `PUT /resources/{id}` (retirar/des-retirar), `GET /resources/pools` |\n| Schedules | `GET/POST /schedules`, `POST /schedules/{id}/runs` (ejecutar), `DELETE /schedules/{id}/runs/active` (parar), tasks, `scheduleLogs` |\n| Processes | `GET /processes` |\n| Health / User | `GET /health` (sin permisos), `GET /user/permissions` |\n\n### Detalles de cuerpo y respuesta\n- **Crear items**: el cuerpo es un **array**; cada elemento admite `data` (colección: `rows`, cada fila es un diccionario campo -> `{valueType, value}`), `priority`, `deferredDate`, `tags`, `status`, `sla`, `processName`, `isSuggested`. Respuesta **201** con los `ids` creados.\n- **Environment variables**: `PATCH` con un **array JSON Patch** (RFC 6902), p. ej. `{\"op\":\"replace\",\"path\":\"/value\",\"value\":\"...\"}`. Si cambias `/datatype` cambia también `/value`.\n- **Sessions**: `POST /sessions` crea la sesión para un proceso y un resource (o pool) y devuelve el ID; `PATCH` solo admite los estados **Running, Stopping y Stopped**. Leer logs exige además **Audit - Process Logs**.\n- **Paginación**: `itemsPerPage` y `pagingToken`; la respuesta incluye `pagingToken` para pedir la página siguiente.\n- **Ordenación/filtros**: `sortBy` (p. ej. `LoadedDesc`, `PriorityAsc`), filtros como `state` (Pending, Locked, Deferred, Completed, Exceptioned), `keyValue`, `priority`…\n- **Códigos**: 200/201/202/204 éxito; **400** petición mal formada; **401** token ausente o inválido; **403** token válido sin permisos suficientes (en sesiones también si se excede la licencia); **404** recurso no encontrado; **409** conflicto con el estado actual.\n\n### Permisos (ejemplos)\n- Listar colas/items: *Read* o *Full Access to Queue Management*; para items de colas activas, además permisos de proceso y *Control Resource*.\n- Forzar reintento de un item: **Full Access to Queue Management**.\n- Crear/borrar colas: *Workflow – Work Queue Configuration*.\n- Crear sesión: *Control Resource* + *Create/Edit/Execute Process*.\n\n### Llamar a la API desde un proceso\nLo natural es definir un **Web API Service** (objetivo 2.2) con autenticación **OAuth 2.0 (Client Credentials)**: *Authorization URI* = endpoint `/connect/token`, y una credencial de tipo OAuth 2.0 (Client Credentials) en Credential Manager con el client ID y el secret de la service account.",
+      "key_points_es": [
+        "La API es un sitio IIS sin BD propia; usa la BD de Blue Prism y depende del Authentication Server (Hub 4.6+); en 7.6 también Identity Server.",
+        "Token: POST https://<authserver>/connect/token, form-urlencoded, grant_type=client_credentials + client_id + client_secret.",
+        "Cabecera en cada llamada: Authorization: Bearer <token>.",
+        "Service account en Hub con permiso 'Blue Prism API'; sincronizar usuarios en Security - Users y asignar roles; los permisos vienen de los roles.",
+        "Cambias el rol de la service account -> recicla el application pool de la API.",
+        "Swagger deshabilitado por defecto: Swagger.Enable=true en web.config; /swagger/ui/index.",
+        "Crear items: POST /api/v7/workqueues/{id}/items/batch (el POST /items está deprecated); forzar reintento: POST .../attempts.",
+        "Paginación con itemsPerPage + pagingToken; 401 = token inválido, 403 = sin permisos.",
+        "PATCH /sessions/{id} solo acepta Running, Stopping y Stopped; DELETE solo borra sesiones pending.",
+        "Con server-based encryption no hay cifrado a nivel de cola vía API."
+      ],
+      "sources": [
+        {
+          "title": "API configuration (BP 7.6)",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Guides/bp-api/api-configuration.htm"
+        },
+        {
+          "title": "API configuration (BP 7.2)",
+          "url": "https://documentation.blueprism.com/bp-7-2/en-us/Guides/bp-api/api-configuration.htm"
+        },
+        {
+          "title": "Install the Blue Prism API (BP 7.4)",
+          "url": "https://documentation.blueprism.com/bp-7-4/en-us/Guides/bp-api/api-introduction.htm"
+        },
+        {
+          "title": "Blue Prism API installation (BP 7.6)",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Guides/bp-api/api-installation.htm"
+        },
+        {
+          "title": "Blue Prism API prerequisites (BP 7.6)",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Guides/bp-api/api-prerequisites.htm"
+        },
+        {
+          "title": "Blue Prism API - infrastructure reference (BP 7.6)",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Guides/infrastructure-reference/blue-prism-api.htm"
+        },
+        {
+          "title": "Blue Prism API user permissions (BP 7.3)",
+          "url": "https://documentation.blueprism.com/bp-7-3/en-us/bp-api/api-user-permissions.htm"
+        },
+        {
+          "title": "Blue Prism API example usage (BP 7.3)",
+          "url": "https://documentation.blueprism.com/bp-7-3/en-us/bp-api/api-example-usage.htm"
+        },
+        {
+          "title": "Blue Prism 7.6 API Reference (OpenAPI)",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/bp-api/bpe-7-6-api-spec.html"
+        },
+        {
+          "title": "Blue Prism 7.3 API Reference (OpenAPI)",
+          "url": "https://documentation.blueprism.com/bp-7-3/en-us/bp-api/bpe-7-3-0-api-spec.html"
+        },
+        {
+          "title": "Hub service accounts",
+          "url": "https://documentation.blueprism.com/hub-interact/4-4/en-us/hub/ug-hub-service-accounts.htm"
+        },
+        {
+          "title": "Authentication Server (BP 7.6)",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Guides/authentication-server/auth-server-introduction.htm"
+        }
+      ]
+    },
+    {
+      "objective": "2.2",
+      "title_es": "Web API Services: consumir servicios web de terceros",
+      "body_md": "### Concepto\n**Web API Services** permite configurar de forma nativa interacciones con sistemas que publican **APIs HTTP** (sobre todo REST). Se crea una **Web API definition** en *System > Objects > Web API Services > Add Service*. Cada definición contiene varias **Actions** (normalmente una por endpoint). Una vez configurada, la definición aparece como un **business object** en el **Action stage** de Process Studio y Object Studio, y sus actions como acciones con inputs y outputs. Se necesita el permiso *System Manager – Business Objects – Web API Services*.\n\n### Elementos de una definición\n| Elemento | Qué contiene |\n|---|---|\n| **Basic settings** | **Name** (único en el entorno; es el nombre que verás en el Action stage), **Base URL**, *Advanced settings*: **HTTP request connection timeout**, **Authorization server request connection timeout** (solo con OAuth 2.0 Client Credentials o JWT Bearer) y **Encoding for API** (desde 7.4.1, para cuando la respuesta no declara la codificación en la cabecera) |\n| **Common headers** | Se envían en todas las peticiones de la definición |\n| **Common parameters** | Disponibles en todas las actions |\n| **Common authentication** | None, Basic, Bearer Token, OAuth 2.0 (Client Credentials), OAuth 2.0 (JWT Bearer Token), Custom |\n| **Common code** | *Code options*: lenguaje (**Visual Basic** o **C#**), referencias (DLLs) y *Namespace Imports*; *Shared code*: funciones y propiedades comunes |\n| **Actions** | Name, Description, **Enabled**, Enable Request Data Output Parameter, Disable Sending of Request, parámetros propios, Request (Method, URL Path, Body, Headers) y Response |\n\n### Parámetros\n- Se usan entre **corchetes**: Base URL `http://staff.database.com` + URL Path `/api/[version]/employee/[id]` -> `http://staff.database.com/api/v1/employee/26855`.\n- Valen en base URL, URL path, headers, body y en el *Subject* de JWT.\n- **Common** (todas las actions) vs **action-specific** (solo esa action).\n- Precedencia: si el parámetro está **expuesto** y se le da valor en el input de la action, se usa ese valor; si no, el **valor inicial** de la definición.\n- Para enviar corchetes literales, empieza con **doble corchete** `[[`.\n\n### Headers\nCommon + action-specific. Si coinciden en nombre, **gana el de la action**. Los valores pueden contener parámetros.\n\n### Request\n- **Method**: lista con los verbos estándar, pero admite texto libre (validado).\n- **Body Content**: **None** (típico en GET), **Template** (texto JSON/XML con parámetros), **Single File** (input que referencia un fichero de un data item), **Multiple Files** (ficheros desde una **colección**) y **Custom Code** (cuerpo generado por código, que puede usar el Common Code).\n\n### Response\n- Outputs definidos con **Parameter**, **Data Type** y **Method**: **JSON Path** o **Custom Code** (en Custom Code los outputs son parámetros **ref** que el código debe asignar).\n- JSONPath soportado: `$`, `@`, `.` o `[]`, `..` (descenso recursivo), `*`, `[start:end:step]`, `?()` filtros, `()`. Ej.: `$..employee[?(@.salary<40000)]`.\n- Si el JSONPath **no encuentra nada**, el output devuelve un data item/colección **vacío**; si encuentra **varias coincidencias**, se lanza una **excepción**.\n\n### Errores y depuración\n- Si la petición hace **timeout** o el status es **4xx/5xx**, se lanza una **excepción** y la action **no produce outputs**. Gestiónalo con **Block, Recover y Resume**. El mensaje tiene formato estándar con **status, headers y body** de la respuesta: puedes parsearlo para tratar códigos concretos.\n- **Enable Request Data Output Parameter** crea el output *Request Data* con la petición generada; combinado con **Disable Sending of Request** genera la petición sin contactar con el servidor (depuración).\n- Una action debe estar **Enabled** para poder elegirla en objetos y procesos.\n\n### Autenticación y Credential Manager\n- Las credenciales se crean en *System > Security > Credentials* con el tipo adecuado: **General**, **Basic**, **Bearer Token**, **OAuth 2.0 (Client Credentials)** (client ID + secret) y **OAuth 2.0 (JWT Bearer Token)** (issuer + clave privada **PKCS8** en PEM base64).\n- **Basic**: usuario/contraseña en cabecera; opción *Pre-emptively send the authorization header*.\n- **OAuth 2.0 (Client Credentials)**: Authorization URI, Credential, Parameter name, Scope.\n- **OAuth 2.0 (JWT Bearer Token)**: Algorithm (solo **RSA SHA-256**), Authorization URI, Audience, Scope, Subject (admite parámetros), JWT Expiry, Credential.\n- **Bearer Token**: el token ya existe (p. ej. obtenido con un code stage) y se guarda en una credencial; se envía `Authorization: Bearer <token>`.\n- **Custom**: p. ej. API key en el password de una credencial, usada con `[Credential.Password]`, `[Credential.UserName]` o `[Credential.AdditionalProperties<nombre>]` en URL, cabecera o body.\n- La credencial elegida en la definición es la **por defecto**; con **Expose to process** aparece un input donde el proceso puede pasar el **nombre** de otra credencial.\n- Contraseñas: solo los primeros **128 caracteres ASCII**; otros se sustituyen por `?` y el login falla.\n- Seguridad: limita las **Access Rights** de la credencial por rol; los runtime resources deben autenticarse con una cuenta que tenga esos roles.\n\n### Mover definiciones entre entornos\nLas **Web API definitions** se incluyen en **packages / releases** de **Release Manager** (`.bprelease`). Para importarlas, además de *Import Release*, hace falta *System Manager – Business Objects – Web API Services*.\n\n### SOAP (Web Services clásicos)\nPara servicios SOAP: *System > Objects > SOAP web services > Add a web service*. El asistente pide la **URL del WSDL**, el servicio (si hay varios), los **métodos** a exponer y un **nombre**. Solo WSDL 1.1, 1.2 o 2. El servicio aparece como business object en Process Studio; si está deshabilitado sigue visible pero falla al ejecutarse.",
+      "key_points_es": [
+        "Se crean en System > Objects > Web API Services; aparecen como business object en el Action stage.",
+        "Parámetros entre [corchetes]; literales con [[; el input expuesto gana al valor inicial.",
+        "Header de action con el mismo nombre que uno común: gana el de la action.",
+        "Body: None, Template, Single File, Multiple Files (colección), Custom Code.",
+        "Response: JSON Path o Custom Code (outputs ref); sin coincidencia = vacío; varias coincidencias = excepción.",
+        "Timeout, 4xx o 5xx = excepción sin outputs; gestionar con Block/Recover/Resume; el mensaje incluye status, headers y body.",
+        "Depuración: Enable Request Data Output Parameter + Disable Sending of Request.",
+        "Auth: None, Basic, Bearer Token, OAuth 2.0 Client Credentials, OAuth 2.0 JWT Bearer (solo RSA SHA-256), Custom ([Credential.Password]).",
+        "Expose to process permite pasar otro nombre de credencial en tiempo de ejecución.",
+        "Se mueven entre entornos con Release Manager; SOAP en System > Objects > SOAP web services (WSDL)."
+      ],
+      "sources": [
+        {
+          "title": "Web APIs (BP 7.6)",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Web%20API/HTML/web-api.htm"
+        },
+        {
+          "title": "Create a Web API definition",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Web%20API/HTML/configure-api-definition.htm"
+        },
+        {
+          "title": "Basic settings",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Web%20API/HTML/api-basic-settings.htm"
+        },
+        {
+          "title": "Actions",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Web%20API/HTML/api-actions.htm"
+        },
+        {
+          "title": "Headers",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Web%20API/HTML/api-headers.htm"
+        },
+        {
+          "title": "Parameters",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Web%20API/HTML/api-parameters.htm"
+        },
+        {
+          "title": "Common authentication",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Web%20API/HTML/api-common-authentication.htm"
+        },
+        {
+          "title": "Common code",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Web%20API/HTML/api-common-code.htm"
+        },
+        {
+          "title": "Extract response data with JSONPath",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Web%20API/HTML/api-response.htm"
+        },
+        {
+          "title": "Web API custom credentials",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Web%20API/HTML/api-custom-credentials.htm"
+        },
+        {
+          "title": "Web API credentials",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Web%20API/HTML/web-api-credentials.htm"
+        },
+        {
+          "title": "Release manager",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/relman.html"
+        },
+        {
+          "title": "Import a release",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/relman-import-release.html"
+        },
+        {
+          "title": "Web services",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/helpWebServices.htm"
+        },
+        {
+          "title": "SOAP web services",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/frmWebServices.htm"
+        }
+      ]
+    }
+  ],
+  "flashcards": [
+    {
+      "objective": "2.1",
+      "front": "Endpoint de token de la Blue Prism API (Hub)",
+      "back": "POST https://<authenticationserverhostname>/connect/token, form-urlencoded, grant_type=client_credentials, client_id, client_secret."
+    },
+    {
+      "objective": "2.1",
+      "front": "¿Dónde se crea la service account para la API (con Hub)?",
+      "back": "Hub: Settings > User Management > Service accounts > Add account, con el permiso 'Blue Prism API'."
+    },
+    {
+      "objective": "2.1",
+      "front": "¿De dónde salen los permisos de la service account en la API?",
+      "back": "De los roles de Blue Prism asignados tras sincronizarla (System > Security - Users > Synchronize users with Authentication Server)."
+    },
+    {
+      "objective": "2.1",
+      "front": "Cambio el rol de la service account y no se aplica",
+      "back": "Reciclar el application pool 'Blue Prism API' en IIS."
+    },
+    {
+      "objective": "2.1",
+      "front": "Swagger UI de la API",
+      "back": "Deshabilitado por defecto; Swagger.Enable=true en web.config (aspnet_regiis -pdf / -pef); URL /swagger/ui/index."
+    },
+    {
+      "objective": "2.1",
+      "front": "Prefijo de las rutas de la Blue Prism API",
+      "back": "/api/v7/ (p. ej. /api/v7/workqueues)."
+    },
+    {
+      "objective": "2.1",
+      "front": "Crear work queue items vía API",
+      "back": "POST /api/v7/workqueues/{workQueueId}/items/batch (array de items); el POST .../items está deprecated. Respuesta 201 con ids."
+    },
+    {
+      "objective": "2.1",
+      "front": "Forzar el reintento de un item",
+      "back": "POST /api/v7/workqueues/{id}/items/{itemId}/attempts; requiere Full Access to Queue Management."
+    },
+    {
+      "objective": "2.1",
+      "front": "Paginación en la Blue Prism API",
+      "back": "Parámetros itemsPerPage y pagingToken; la respuesta devuelve pagingToken para la página siguiente."
+    },
+    {
+      "objective": "2.1",
+      "front": "401 vs 403 en la Blue Prism API",
+      "back": "401: token ausente o inválido. 403: token válido pero sin permisos suficientes."
+    },
+    {
+      "objective": "2.1",
+      "front": "Actualizar una Environment Variable vía API",
+      "back": "PATCH /api/v7/environmentvariables/{id} con array JSON Patch: op 'replace', path '/value'."
+    },
+    {
+      "objective": "2.1",
+      "front": "Estados que acepta PATCH /api/v7/sessions/{id}",
+      "back": "Solo Running, Stopping y Stopped."
+    },
+    {
+      "objective": "2.1",
+      "front": "DELETE /api/v7/sessions/{id}",
+      "back": "Elimina una sesión en estado pending (204)."
+    },
+    {
+      "objective": "2.1",
+      "front": "Permiso extra para leer los logs de sesión vía API",
+      "back": "Audit - Process Logs (además de permisos de proceso y de resource)."
+    },
+    {
+      "objective": "2.1",
+      "front": "Ejecutar y parar un schedule vía API",
+      "back": "POST /api/v7/schedules/{id}/runs (startTime) y DELETE /api/v7/schedules/{id}/runs/active."
+    },
+    {
+      "objective": "2.1",
+      "front": "¿Tiene la Blue Prism API base de datos propia? ¿HA?",
+      "back": "No tiene BD propia (usa la de Blue Prism) y no está soportada en alta disponibilidad."
+    },
+    {
+      "objective": "2.2",
+      "front": "¿Dónde se crea una Web API definition?",
+      "back": "System > Objects > Web API Services > Add Service."
+    },
+    {
+      "objective": "2.2",
+      "front": "Sintaxis de parámetros en Web API",
+      "back": "Entre corchetes: /api/[version]/employee/[id]. Corchetes literales: empezar con [[."
+    },
+    {
+      "objective": "2.2",
+      "front": "Header común y de action con el mismo nombre",
+      "back": "Se usa el valor del header de la action."
+    },
+    {
+      "objective": "2.2",
+      "front": "Tipos de Body Content",
+      "back": "None, Template, Single File, Multiple Files, Custom Code."
+    },
+    {
+      "objective": "2.2",
+      "front": "JSONPath: 0 coincidencias / varias coincidencias",
+      "back": "0: output vacío. Varias: se lanza una excepción."
+    },
+    {
+      "objective": "2.2",
+      "front": "Respuesta 4xx/5xx o timeout en un Web API Action",
+      "back": "Excepción, sin outputs; mensaje con status, headers y body; gestionar con Block/Recover/Resume."
+    },
+    {
+      "objective": "2.2",
+      "front": "Generar la petición sin enviarla",
+      "back": "Enable Request Data Output Parameter + Disable Sending of Request."
+    },
+    {
+      "objective": "2.2",
+      "front": "Tipos de autenticación de Web API",
+      "back": "None, Basic, Bearer Token, OAuth 2.0 (Client Credentials), OAuth 2.0 (JWT Bearer Token), Custom."
+    },
+    {
+      "objective": "2.2",
+      "front": "API key en query string de forma segura",
+      "back": "Custom auth + Expose to process; en la URL usar [Credential.Password]."
+    },
+    {
+      "objective": "2.2",
+      "front": "JWT Bearer: algoritmo y clave",
+      "back": "Solo RSA SHA-256; credencial con issuer y clave privada PKCS8 en PEM base64."
+    },
+    {
+      "objective": "2.2",
+      "front": "Lenguajes del Common Code",
+      "back": "Visual Basic o C# (más referencias y Namespace Imports)."
+    },
+    {
+      "objective": "2.2",
+      "front": "Mover una Web API definition a otro entorno",
+      "back": "Release Manager (package/release); permiso System Manager – Business Objects – Web API Services al importar."
+    }
+  ],
+  "questions": [
+    {
+      "id": "API-001",
+      "objective": "2.1",
+      "type": "single",
+      "difficulty": 1,
+      "basis": "documented-fact",
+      "question": "A third-party application must call the Blue Prism v7 API in an environment that uses Blue Prism Hub and Authentication Server. How does the application obtain an access token?",
+      "options": [
+        "By sending a POST request to https://<authenticationserverhostname>/connect/token with grant_type=client_credentials, client_id and client_secret as form-urlencoded data",
+        "By sending a GET request to https://<apihost>/api/v7/token with the Blue Prism username and password in the query string",
+        "By calling the Blue Prism application server on its WCF port with the service account's Windows credentials",
+        "By generating a token in Control Room and pasting it into the application's configuration file"
+      ],
+      "answer": [
+        0
+      ],
+      "explanation_es": "La documentación indica que el token lo emite el Authentication Server en https://<host>/connect/token con el grant client_credentials, enviando client_id y client_secret como application/x-www-form-urlencoded. No existe un endpoint /api/v7/token, no se usan credenciales de usuario en la query string, la API no autentica vía WCF del application server y Control Room no genera tokens.",
+      "sources": [
+        {
+          "title": "API configuration (BP 7.6)",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Guides/bp-api/api-configuration.htm"
+        }
+      ]
+    },
+    {
+      "id": "API-002",
+      "objective": "2.1",
+      "type": "single",
+      "difficulty": 1,
+      "basis": "documented-fact",
+      "question": "After obtaining an access token, how must a client present it on each request to the Blue Prism API?",
+      "options": [
+        "As a query string parameter named access_token",
+        "In the Authorization header using the Bearer scheme: Authorization: Bearer <token>",
+        "In a cookie named BPSession",
+        "Inside the JSON request body in a field named token"
+      ],
+      "answer": [
+        1
+      ],
+      "explanation_es": "La especificación OpenAPI de la API define un esquema de seguridad HTTP 'bearer' (JWT emitido por el Authentication Server), por lo que el token va en la cabecera Authorization: Bearer <token>. Las otras opciones (query string, cookie o campo del body) no están definidas en la especificación.",
+      "sources": [
+        {
+          "title": "Blue Prism 7.6 API Reference",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/bp-api/bpe-7-6-api-spec.html"
+        }
+      ]
+    },
+    {
+      "id": "API-003",
+      "objective": "2.1",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "An administrator is preparing a client application to use the Blue Prism API in a Hub-integrated Blue Prism 7.x environment. Where is the client ID and secret for the application created?",
+      "options": [
+        "In the Blue Prism interactive client under System > Security > Credentials, using an OAuth 2.0 credential",
+        "In the API's web.config file, in the appSettings section",
+        "In Blue Prism Hub under Settings > User Management > Service accounts, selecting the Blue Prism API permission",
+        "In the Authentication Server appsettings.json file, in the AllowedOrigins section"
+      ],
+      "answer": [
+        2
+      ],
+      "explanation_es": "El cliente se registra como service account en Hub (Service accounts > Add account) marcando el permiso 'Blue Prism API'; al crearla se genera el secret. Credential Manager guarda credenciales que usan los procesos, no registra clientes de la API. El web.config de la API no contiene client IDs, y AllowedOrigins solo lista orígenes permitidos (p. ej. para Swagger o apps externas).",
+      "sources": [
+        {
+          "title": "API configuration (BP 7.6)",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Guides/bp-api/api-configuration.htm"
+        },
+        {
+          "title": "Hub service accounts",
+          "url": "https://documentation.blueprism.com/hub-interact/4-4/en-us/hub/ug-hub-service-accounts.htm"
+        }
+      ]
+    },
+    {
+      "id": "API-004",
+      "objective": "2.1",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "A service account was created in Hub for the Blue Prism API, but it does not appear in the Blue Prism interactive client, so no roles can be assigned to it. What should the administrator do?",
+      "options": [
+        "Restart all runtime resources so they register the new account",
+        "Create a Blue Prism native user with the same name as the service account",
+        "Import the service account through Release Manager",
+        "In System > Security - Users, use the menu option Synchronize users with Authentication Server, with at least one application server connected to Authentication Server and running"
+      ],
+      "answer": [
+        3
+      ],
+      "explanation_es": "La documentación indica sincronizar usuarios desde System > Security - Users > menú > 'Synchronize users with Authentication Server'; para ello al menos un application server conectado al Authentication Server debe estar en marcha. Después se asignan roles a la cuenta. Reiniciar resources no sincroniza usuarios, un usuario nativo con el mismo nombre no es la service account, y Release Manager no transporta usuarios.",
+      "sources": [
+        {
+          "title": "API configuration (BP 7.6)",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Guides/bp-api/api-configuration.htm"
+        }
+      ]
+    },
+    {
+      "id": "API-005",
+      "objective": "2.1",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "A developer adds the 'Full Access to Queue Management' permission to the role of the Blue Prism API service account, but API calls keep returning 403 Forbidden. What does the documentation recommend to apply the role change immediately?",
+      "options": [
+        "Regenerate the service account secret in Hub",
+        "Re-install the Blue Prism API MSI",
+        "Add the API URL to AllowedOrigins in the Authentication Server",
+        "Recycle the Blue Prism API application pool in IIS"
+      ],
+      "answer": [
+        3
+      ],
+      "explanation_es": "La guía de configuración recomienda reciclar el application pool de la Blue Prism API cuando cambias el rol de la service account, para que el cambio se aplique de inmediato. Regenerar el secret o reinstalar no es lo que se indica, y AllowedOrigins solo afecta a qué orígenes externos pueden pedir tokens (CORS), no a los permisos.",
+      "sources": [
+        {
+          "title": "API configuration (BP 7.6)",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Guides/bp-api/api-configuration.htm"
+        }
+      ]
+    },
+    {
+      "id": "API-006",
+      "objective": "2.1",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "A developer wants to explore the Blue Prism API endpoints interactively using Swagger UI, but the URL https://bpapi.local/swagger/ui/index does not work on a fresh installation. What is the most likely reason?",
+      "options": [
+        "Swagger UI is only available in Blue Prism Hub, not in the API",
+        "Swagger UI is disabled by default and must be enabled by setting the Swagger.Enable property to true in the API web.config",
+        "Swagger UI requires a separate MSI installer from the Digital Exchange",
+        "Swagger UI only works when the API uses port 80 without SSL"
+      ],
+      "answer": [
+        1
+      ],
+      "explanation_es": "Swagger UI está deshabilitado por defecto; se activa descifrando el web.config (aspnet_regiis -pdf), poniendo Swagger.Enable a true y volviendo a cifrarlo. La URL es https://[host]:[puerto]/swagger/ui/index. No es una función de Hub, no requiere otro instalador y no depende de usar HTTP en el puerto 80.",
+      "sources": [
+        {
+          "title": "API configuration (BP 7.6)",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Guides/bp-api/api-configuration.htm"
+        }
+      ]
+    },
+    {
+      "id": "API-007",
+      "objective": "2.1",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "An external CRM system must load several new cases into a Blue Prism work queue in one call, using a recent Blue Prism 7.x API version (for example 7.3 to 7.6). Which endpoint should it use?",
+      "options": [
+        "POST /api/v7/workqueues/{workQueueId}/items, because it is the recommended endpoint for bulk loads",
+        "PUT /api/v7/workqueues/{workQueueId} with the new items in the queue definition",
+        "POST /api/v7/sessions with the items passed as startup parameters",
+        "POST /api/v7/workqueues/{workQueueId}/items/batch with an array of items"
+      ],
+      "answer": [
+        3
+      ],
+      "explanation_es": "En la referencia de la API, 'Create work queue items' es POST /api/v7/workqueues/{workQueueId}/items/batch y recibe un array de items; responde 201 con los ids. El POST .../items está marcado como deprecated. No existe un PUT de cola que cargue items (la cola se modifica con PATCH), y crear una sesión no añade items a la cola.",
+      "sources": [
+        {
+          "title": "Blue Prism 7.6 API Reference",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/bp-api/bpe-7-6-api-spec.html"
+        }
+      ]
+    },
+    {
+      "id": "API-008",
+      "objective": "2.1",
+      "type": "multi",
+      "difficulty": 3,
+      "basis": "documented-fact",
+      "question": "A developer is building the JSON body for POST /api/v7/workqueues/{workQueueId}/items/batch. Which properties can be set on each item in the request according to the API reference? Choose three.",
+      "options": [
+        "data, a collection whose rows contain field values with a valueType and value",
+        "maxAttempts, to override the queue retry limit for that item",
+        "priority",
+        "lockedDate, to pre-lock the item for a specific resource",
+        "tags, as an array of strings"
+      ],
+      "answer": [
+        0,
+        2,
+        4
+      ],
+      "explanation_es": "El esquema CreateWorkQueueItem incluye data (colección con rows de valores tipados), deferredDate, priority, tags, status, sla, processName e isSuggested. maxAttempts es una propiedad de la cola (CreateWorkQueue), no del item, y lockedDate es un dato de solo lectura que devuelve la consulta de items; no se puede fijar al crearlos.",
+      "sources": [
+        {
+          "title": "Blue Prism 7.6 API Reference",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/bp-api/bpe-7-6-api-spec.html"
+        }
+      ]
+    },
+    {
+      "id": "API-009",
+      "objective": "2.1",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "A reporting tool calls GET /api/v7/workqueues/{workQueueId}/items with itemsPerPage=100 and receives 100 items. How should it retrieve the next 100 items?",
+      "options": [
+        "Repeat the request adding page=2",
+        "Repeat the request adding skip=100",
+        "Repeat the request passing the pagingToken value returned in the previous response as the pagingToken query parameter",
+        "Increase itemsPerPage, because the endpoint does not support paging"
+      ],
+      "answer": [
+        2
+      ],
+      "explanation_es": "La respuesta de items incluye un pagingToken ('the token to be used in the next request to return the next collection of items'), y el endpoint acepta los parámetros itemsPerPage y pagingToken. Los parámetros page o skip no existen en la especificación, y la API sí admite paginación.",
+      "sources": [
+        {
+          "title": "Blue Prism 7.6 API Reference",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/bp-api/bpe-7-6-api-spec.html"
+        }
+      ]
+    },
+    {
+      "id": "API-010",
+      "objective": "2.1",
+      "type": "single",
+      "difficulty": 1,
+      "basis": "documented-fact",
+      "question": "A client sends a request with a valid, unexpired token to GET /api/v7/workqueues, but the service account's role has no queue management permission. Which HTTP status code does the API reference describe for this situation?",
+      "options": [
+        "401, because the token must be refreshed",
+        "403, because the token does not give sufficient permissions to perform the action",
+        "404, because the queues are hidden",
+        "409, because the request conflicts with the current state of the resource"
+      ],
+      "answer": [
+        1
+      ],
+      "explanation_es": "Según la referencia, 403 significa que el token no da permisos suficientes para la acción. 401 es para un token ausente o inválido que hay que renovar, 404 para un recurso que no existe y 409 para un conflicto con el estado actual del recurso (por ejemplo, en sesiones).",
+      "sources": [
+        {
+          "title": "Blue Prism 7.6 API Reference",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/bp-api/bpe-7-6-api-spec.html"
+        }
+      ]
+    },
+    {
+      "id": "API-011",
+      "objective": "2.1",
+      "type": "single",
+      "difficulty": 3,
+      "basis": "documented-fact",
+      "question": "An environment stores its encryption schemes on the application server (server-based encryption keys). A team plans to load items through the Blue Prism API into a work queue that uses queue-level encryption. What should the solution designer know?",
+      "options": [
+        "Queue-level encryption is not supported through the API with server-based encryption; the queue must be unencrypted or use database-based encryption keys",
+        "It works as long as the API service account has the Security - View Encryption Scheme Configuration permission",
+        "It works if the items are sent through the deprecated POST /items endpoint instead of /items/batch",
+        "The API automatically re-encrypts the items using the Hub encryption key"
+      ],
+      "answer": [
+        0
+      ],
+      "explanation_es": "La guía indica que el cifrado a nivel de cola no está soportado cuando hay encriptación basada en el application server, y la referencia del endpoint batch dice que solo las colas sin cifrar o con claves en base de datos pueden usarlo. Tener un permiso de visualización no lo cambia, el endpoint deprecated no es una alternativa documentada, y Hub no aporta claves de cifrado de colas.",
+      "sources": [
+        {
+          "title": "API configuration (BP 7.2)",
+          "url": "https://documentation.blueprism.com/bp-7-2/en-us/Guides/bp-api/api-configuration.htm"
+        },
+        {
+          "title": "Blue Prism 7.3 API Reference",
+          "url": "https://documentation.blueprism.com/bp-7-3/en-us/bp-api/bpe-7-3-0-api-spec.html"
+        }
+      ]
+    },
+    {
+      "id": "API-012",
+      "objective": "2.1",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "A DevOps pipeline must change only the value of an existing environment variable through the Blue Prism API. Which request matches the documented approach?",
+      "options": [
+        "PUT /api/v7/environmentvariables/{environmentVariableId} with the full variable object",
+        "POST /api/v7/environmentvariables with the same name, which overwrites the existing value",
+        "PATCH /api/v7/environmentvariables/{environmentVariableId} with a JSON Patch array such as [{\"op\": \"replace\", \"path\": \"/value\", \"value\": \"new value\"}]",
+        "DELETE the variable and then POST it again, because environment variables are read-only through the API"
+      ],
+      "answer": [
+        2
+      ],
+      "explanation_es": "La documentación de ejemplos muestra PATCH /api/v7/environmentvariables/{id} con un documento JSON Patch (op replace sobre /value, /name, /description o /datatype). No hay operación PUT para variables, POST crea una variable nueva, y las variables no son de solo lectura en la API, así que borrar y recrear no es necesario.",
+      "sources": [
+        {
+          "title": "Blue Prism API example usage (BP 7.3)",
+          "url": "https://documentation.blueprism.com/bp-7-3/en-us/bp-api/api-example-usage.htm"
+        },
+        {
+          "title": "Blue Prism 7.6 API Reference",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/bp-api/bpe-7-6-api-spec.html"
+        }
+      ]
+    },
+    {
+      "id": "API-013",
+      "objective": "2.1",
+      "type": "single",
+      "difficulty": 3,
+      "basis": "documented-fact",
+      "question": "Using the Blue Prism API, a developer changes the data type of an environment variable from Text to Number with a PATCH request that only replaces /datatype. According to the documentation, what else should the request do?",
+      "options": [
+        "Also replace /value so the value matches the new data type",
+        "Also call DELETE on the references endpoint to unlink processes",
+        "Nothing else; the API converts the existing value automatically",
+        "Also restart the Blue Prism API application pool"
+      ],
+      "answer": [
+        0
+      ],
+      "explanation_es": "El ejemplo oficial indica que, al cambiar el datatype, también hay que actualizar el valor para que coincida con el nuevo tipo (ejemplo: datatype number y value 111222 en el mismo array de operaciones). No hay un DELETE de referencias, la documentación no promete conversión automática y no hace falta reiniciar el application pool.",
+      "sources": [
+        {
+          "title": "Blue Prism API example usage (BP 7.3)",
+          "url": "https://documentation.blueprism.com/bp-7-3/en-us/bp-api/api-example-usage.htm"
+        }
+      ]
+    },
+    {
+      "id": "API-014",
+      "objective": "2.1",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "An orchestration tool must create a new session to run a specific process on a specific runtime resource through the Blue Prism API. Which request should it send?",
+      "options": [
+        "POST /api/v7/processes/{processId}/run with the resource name in the query string",
+        "POST /api/v7/sessions with a body containing processId and resourceId",
+        "PUT /api/v7/resources/{resourceId} with the process ID in the attributes array",
+        "PATCH /api/v7/schedules/{scheduleId} with the status Running"
+      ],
+      "answer": [
+        1
+      ],
+      "explanation_es": "POST /api/v7/sessions ('Create a new session for the given resource ID and process ID') recibe processId y resourceId (puede ser un resource o un pool) y devuelve el ID de la nueva sesión. No existe /processes/{id}/run, PUT /resources/{id} solo retira o des-retira un resource, y no hay un PATCH de schedules (los schedules se ejecutan con POST .../runs).",
+      "sources": [
+        {
+          "title": "Blue Prism 7.6 API Reference",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/bp-api/bpe-7-6-api-spec.html"
+        }
+      ]
+    },
+    {
+      "id": "API-015",
+      "objective": "2.1",
+      "type": "multi",
+      "difficulty": 3,
+      "basis": "documented-fact",
+      "question": "A developer uses PATCH /api/v7/sessions/{sessionId} to control a session. According to the API reference, which status values does this operation support in the request body? Choose three.",
+      "options": [
+        "Running",
+        "Terminated",
+        "Stopping",
+        "Completed",
+        "Stopped"
+      ],
+      "answer": [
+        0,
+        2,
+        4
+      ],
+      "explanation_es": "La descripción del cuerpo de PATCH /sessions/{id} dice que solo admite los estados 'Running', 'Stopping' y 'Stopped'. Terminated y Completed son estados que una sesión puede tener (aparecen en el enum de SessionStatus), pero no se pueden fijar con esta operación.",
+      "sources": [
+        {
+          "title": "Blue Prism 7.6 API Reference",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/bp-api/bpe-7-6-api-spec.html"
+        }
+      ]
+    },
+    {
+      "id": "API-016",
+      "objective": "2.1",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "An integration created a session by mistake and it has not started yet. Which Blue Prism API operation is documented for removing it?",
+      "options": [
+        "PATCH /api/v7/sessions/{sessionId} with status Completed",
+        "DELETE /api/v7/schedules/{scheduleId}/runs/active",
+        "DELETE /api/v7/sessions/{sessionId}, which deletes a specified pending session",
+        "PUT /api/v7/sessions/{sessionId}/parameters with an empty body"
+      ],
+      "answer": [
+        2
+      ],
+      "explanation_es": "DELETE /api/v7/sessions/{sessionId} se describe como 'Deletes a specified pending session' y responde 204. PATCH no admite el estado Completed, DELETE .../runs/active detiene un schedule (no una sesión creada directamente) y PUT .../parameters solo actualiza los startup parameters.",
+      "sources": [
+        {
+          "title": "Blue Prism 7.6 API Reference",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/bp-api/bpe-7-6-api-spec.html"
+        }
+      ]
+    },
+    {
+      "id": "API-017",
+      "objective": "2.1",
+      "type": "single",
+      "difficulty": 3,
+      "basis": "documented-fact",
+      "question": "A monitoring dashboard can list sessions through the Blue Prism API, but GET /api/v7/sessions/{sessionId}/logs returns 403. The service account already has View Resource and View Process Definition. Which additional permission is required?",
+      "options": [
+        "Full Access to Queue Management",
+        "Control Resource",
+        "System - Scheduler",
+        "Audit - Process Logs"
+      ],
+      "answer": [
+        3
+      ],
+      "explanation_es": "Para los logs de sesión la documentación exige un permiso de proceso, un permiso de resource y además 'Audit - Process Logs'. Full Access to Queue Management es de colas, Control Resource no es el requisito que falta para leer logs, y System - Scheduler es de schedules.",
+      "sources": [
+        {
+          "title": "Blue Prism API user permissions (BP 7.3)",
+          "url": "https://documentation.blueprism.com/bp-7-3/en-us/bp-api/api-user-permissions.htm"
+        },
+        {
+          "title": "Blue Prism 7.6 API Reference",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/bp-api/bpe-7-6-api-spec.html"
+        }
+      ]
+    },
+    {
+      "id": "API-018",
+      "objective": "2.1",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "An exceptioned work queue item has been fixed in the target system, and an operations tool must send it back for another attempt through the Blue Prism API. Which operation should it use?",
+      "options": [
+        "POST /api/v7/workqueues/{workQueueId}/items/batch with the same item ID",
+        "PATCH /api/v7/workqueues/{workQueueId} setting maxAttempts to a higher value",
+        "DELETE /api/v7/workqueues/{workQueueId}/items/{workQueueItemId}/attempts/{attemptId} to reset the item to Pending",
+        "POST /api/v7/workqueues/{workQueueId}/items/{workQueueItemId}/attempts, which requires Full Access to Queue Management"
+      ],
+      "answer": [
+        3
+      ],
+      "explanation_es": "La referencia describe POST .../items/{itemId}/attempts como 'Creates a new work queue item attempt by forcing an item to retry', con el permiso Full Access to Queue Management. El endpoint batch crea items nuevos (con IDs nuevos), cambiar maxAttempts de la cola no reintenta un item ya excepcionado, y DELETE de un attempt elimina un item trabajado, no lo pone en Pending.",
+      "sources": [
+        {
+          "title": "Blue Prism 7.6 API Reference",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/bp-api/bpe-7-6-api-spec.html"
+        }
+      ]
+    },
+    {
+      "id": "API-019",
+      "objective": "2.1",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "An external scheduler must trigger an existing Blue Prism schedule to run at a given time through the API. Which non-deprecated operation is documented for this?",
+      "options": [
+        "POST /api/v7/schedules/{scheduleId}/sessions",
+        "POST /api/v7/schedules/{scheduleId}/runs with a startTime",
+        "POST /api/v7/schedules/{scheduleId}/clones",
+        "PUT /api/v7/schedules/{scheduleId}/tasks/{taskId}/scheduledSessionParameters"
+      ],
+      "answer": [
+        1
+      ],
+      "explanation_es": "POST /schedules/{id}/runs ('Create a session and set a schedule to run at a specific date and time') recibe startTime; para pararlo se usa DELETE /schedules/{id}/runs/active. POST /schedules/{id}/sessions hace lo mismo pero está deprecated. /clones copia la definición del schedule y scheduledSessionParameters solo cambia los parámetros de inicio.",
+      "sources": [
+        {
+          "title": "Blue Prism 7.6 API Reference",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/bp-api/bpe-7-6-api-spec.html"
+        }
+      ]
+    },
+    {
+      "id": "API-020",
+      "objective": "2.1",
+      "type": "multi",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "An infrastructure team is planning the Blue Prism API deployment. Which statements are correct according to the Blue Prism documentation? Choose two.",
+      "options": [
+        "The API runs on an IIS-enabled server and needs a low-latency connection to the Blue Prism database",
+        "The API requires its own dedicated SQL Server database",
+        "The API must be installed on every runtime resource that will run API-triggered sessions",
+        "The API does not need a separate database; it uses the Blue Prism database",
+        "The API is supported in a load-balanced high availability configuration"
+      ],
+      "answer": [
+        0,
+        3
+      ],
+      "explanation_es": "La documentación dice que la API debe estar en un servidor con IIS y conexión de baja latencia a la BD de Blue Prism, y que no necesita una BD propia. No se instala en cada runtime resource (es un sitio web central), y las FAQ de infraestructura dicen que actualmente no está soportada en alta disponibilidad.",
+      "sources": [
+        {
+          "title": "Install the Blue Prism API (BP 7.4)",
+          "url": "https://documentation.blueprism.com/bp-7-4/en-us/Guides/bp-api/api-introduction.htm"
+        },
+        {
+          "title": "Blue Prism API - infrastructure reference (BP 7.6)",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Guides/infrastructure-reference/blue-prism-api.htm"
+        }
+      ]
+    },
+    {
+      "id": "API-021",
+      "objective": "2.1",
+      "type": "single",
+      "difficulty": 3,
+      "basis": "documented-fact",
+      "question": "On Blue Prism 7.3, token requests for a new service account keep failing although the client ID is correct. The generated secret contains a plus sign (+). What does the documentation say?",
+      "options": [
+        "Secrets with special characters are not supported; delete the account and create a new one",
+        "The plus sign must be replaced with a space",
+        "For Blue Prism 7.3 and earlier, any + in the secret must be replaced with %2B, otherwise authentication fails; 7.4 and later accept +",
+        "The secret must be Base64-encoded before it is sent"
+      ],
+      "answer": [
+        2
+      ],
+      "explanation_es": "La guía de configuración (7.2) indica que en 7.3 y anteriores hay que sustituir '+' por '%2B' en el secret, y que 7.4 y posteriores aceptan '+'. Como el cuerpo es form-urlencoded, un '+' sin codificar se interpreta como espacio, por eso cambiarlo por un espacio es justo el error. No hace falta recrear la cuenta ni codificar en Base64.",
+      "sources": [
+        {
+          "title": "API configuration (BP 7.2)",
+          "url": "https://documentation.blueprism.com/bp-7-2/en-us/Guides/bp-api/api-configuration.htm"
+        }
+      ]
+    },
+    {
+      "id": "API-022",
+      "objective": "2.1",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "A developer is testing the Blue Prism API with Swagger UI from a browser, and the token request is blocked. The API is exposed outside the API server. Which configuration step does the documentation describe for this case with Authentication Server?",
+      "options": [
+        "Add the API URL to the AllowedOrigins section of appsettings.json in the Authentication Server installation directory, then restart the Authentication Server site",
+        "Grant the service account the System Administrator role in Hub",
+        "Disable SSL on the API site so the browser can reach the token endpoint",
+        "Set the API application pool Start Mode to AlwaysRunning"
+      ],
+      "answer": [
+        0
+      ],
+      "explanation_es": "La guía indica añadir la URL de la API a AllowedOrigins en appsettings.json del Authentication Server (solo necesario al exponer la API externamente, por ejemplo para Swagger o apps de terceros) y reiniciar el sitio. Un rol de Hub no resuelve un bloqueo de origen, desactivar SSL no es una práctica documentada, y AlwaysRunning sirve para que se cargue la caché de dominio de AD.",
+      "sources": [
+        {
+          "title": "API configuration (BP 7.6)",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Guides/bp-api/api-configuration.htm"
+        }
+      ]
+    },
+    {
+      "id": "API-023",
+      "objective": "2.1",
+      "type": "single",
+      "difficulty": 3,
+      "basis": "documented-fact",
+      "question": "A Blue Prism process must add items to a work queue in a different Blue Prism environment by calling that environment's Blue Prism API. Which design matches the documented capabilities?",
+      "options": [
+        "Create a Web API Service whose common authentication is OAuth 2.0 (Client Credentials), with the Authorization URI pointing to the Authentication Server /connect/token endpoint and a credential holding the service account client ID and secret",
+        "Use the internal Work Queues business object with the remote environment's connection name as an input",
+        "Expose the remote process as a SOAP web service and call it with Basic authentication",
+        "Create a Web API Service with the Basic authentication type and the service account client ID and secret as username and password"
+      ],
+      "answer": [
+        0
+      ],
+      "explanation_es": "La API usa OAuth 2.0 client credentials. El tipo de autenticación OAuth 2.0 (Client Credentials) de Web API Services pide un Authorization URI y una credencial con client ID y secret para obtener el access token. El objeto interno Work Queues trabaja contra el entorno actual, publicar un proceso como SOAP no es usar la API, y la autenticación Basic envía usuario y contraseña en la cabecera, que no es el flujo OAuth que exige la API.",
+      "sources": [
+        {
+          "title": "Common authentication",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Web%20API/HTML/api-common-authentication.htm"
+        },
+        {
+          "title": "API configuration (BP 7.6)",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Guides/bp-api/api-configuration.htm"
+        }
+      ]
+    },
+    {
+      "id": "API-024",
+      "objective": "2.1",
+      "type": "single",
+      "difficulty": 3,
+      "basis": "documented-fact",
+      "question": "A customer runs Blue Prism Enterprise 7.6 without Blue Prism Hub and wants a third-party tool to use the Blue Prism API. How is the API service account created in this Enterprise-only setup?",
+      "options": [
+        "It cannot be done; the Blue Prism API always requires Hub",
+        "In the interactive client, Security - Users > New Blue Prism API Service Account, using Identity Server to issue tokens",
+        "By editing the API web.config to add a client ID and secret",
+        "By creating a native Blue Prism user and sending its username and password to /api/v7/login"
+      ],
+      "answer": [
+        1
+      ],
+      "explanation_es": "La documentación de 7.6 describe el caso 'Blue Prism Enterprise only': se crea la cuenta desde Security - Users > 'New Blue Prism API Service Account' y los tokens los emite Identity Server (https://<identityserverhostname>/connect/token). En versiones anteriores sí hacía falta el Authentication Server de Hub, pero en 7.6 ya no. El web.config no guarda clientes y no existe un endpoint /api/v7/login.",
+      "sources": [
+        {
+          "title": "API configuration (BP 7.6)",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Guides/bp-api/api-configuration.htm"
+        },
+        {
+          "title": "Blue Prism API prerequisites (BP 7.6)",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Guides/bp-api/api-prerequisites.htm"
+        }
+      ]
+    },
+    {
+      "id": "API-025",
+      "objective": "2.1",
+      "type": "single",
+      "difficulty": 1,
+      "basis": "documented-fact",
+      "question": "A load balancer needs an endpoint to check whether the Blue Prism API is healthy without being granted any Blue Prism permission. Which endpoint fits?",
+      "options": [
+        "GET /api/v7/user/permissions",
+        "GET /api/v7/resources",
+        "GET /api/v7/health",
+        "GET /api/v7/licenses"
+      ],
+      "answer": [
+        2
+      ],
+      "explanation_es": "GET /api/v7/health devuelve la salud de la API y sus dependencias, y según la tabla de permisos no requiere ninguno. /user/permissions tampoco pide permisos, pero lista los permisos del usuario autenticado, no la salud. /resources exige permisos de resource y /licenses exige System - License.",
+      "sources": [
+        {
+          "title": "Blue Prism API user permissions (BP 7.3)",
+          "url": "https://documentation.blueprism.com/bp-7-3/en-us/bp-api/api-user-permissions.htm"
+        },
+        {
+          "title": "Blue Prism 7.6 API Reference",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/bp-api/bpe-7-6-api-spec.html"
+        }
+      ]
+    },
+    {
+      "id": "API-026",
+      "objective": "2.1",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "Which statement about the Blue Prism API service account matches the guidance on the API user permissions page?",
+      "options": [
+        "It can log in to the interactive client and is recommended for developers' daily work",
+        "It can only perform API actions, cannot log in to Blue Prism Enterprise, and should be treated as a secure account whose use is monitored and audited",
+        "Its permissions are defined in Hub only and ignore Blue Prism roles",
+        "It is automatically granted every permission, so no role assignment is needed"
+      ],
+      "answer": [
+        1
+      ],
+      "explanation_es": "La página de permisos indica que la service account solo puede hacer acciones de API, no puede iniciar sesión en Blue Prism Enterprise, debe tratarse como cuenta segura y su uso se debe vigilar y auditar. Los permisos se asignan mediante roles de Blue Prism, así que no ignora los roles ni recibe todos los permisos automáticamente.",
+      "sources": [
+        {
+          "title": "Blue Prism API user permissions (BP 7.3)",
+          "url": "https://documentation.blueprism.com/bp-7-3/en-us/bp-api/api-user-permissions.htm"
+        }
+      ]
+    },
+    {
+      "id": "API-027",
+      "objective": "2.2",
+      "type": "single",
+      "difficulty": 1,
+      "basis": "documented-fact",
+      "question": "A developer needs to consume a third-party REST API natively in Blue Prism v7. Where is the Web API definition created?",
+      "options": [
+        "Studio > Objects > New Web API Object",
+        "System > Objects > Web API Services > Add Service",
+        "Control Room > Web API Services",
+        "System > Objects > SOAP web services > Add a web service"
+      ],
+      "answer": [
+        1
+      ],
+      "explanation_es": "Las definiciones se crean en la pestaña System > Objects > Web API Services > Add Service. No se crean desde Studio ni Control Room. 'SOAP web services' es para servicios SOAP descritos por un WSDL, no para APIs REST.",
+      "sources": [
+        {
+          "title": "Create a Web API definition",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Web%20API/HTML/configure-api-definition.htm"
+        }
+      ]
+    },
+    {
+      "id": "API-028",
+      "objective": "2.2",
+      "type": "single",
+      "difficulty": 1,
+      "basis": "documented-fact",
+      "question": "After a Web API definition with enabled actions has been configured, how does a process developer call one of its actions?",
+      "options": [
+        "With a Code stage that references the Web API by name",
+        "Only through the Utility - HTTP business object",
+        "Only from Object Studio, never directly from Process Studio",
+        "With an Action stage, selecting the Web API definition by name as the business object and then the action"
+      ],
+      "answer": [
+        3
+      ],
+      "explanation_es": "El nombre de la definición se usa para elegirla en los Action stages, y el nombre de la action se usa al elegir la acción del business object en Process Studio y Object Studio; sus parámetros expuestos aparecen como inputs. No hace falta un Code stage ni la Utility - HTTP, y se puede usar directamente en Process Studio.",
+      "sources": [
+        {
+          "title": "Basic settings",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Web%20API/HTML/api-basic-settings.htm"
+        },
+        {
+          "title": "Actions",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Web%20API/HTML/api-actions.htm"
+        }
+      ]
+    },
+    {
+      "id": "API-029",
+      "objective": "2.2",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "A Web API definition has the base URL https://hr.example.com and an action with the URL path /api/[version]/employee/[id]. When the action runs with version = v2 and id = 1001, which request URL is generated?",
+      "options": [
+        "https://hr.example.com/api/[v2]/employee/[1001]",
+        "https://hr.example.com/api/version/employee/id?version=v2&id=1001",
+        "https://hr.example.com/api/v2/employee/1001",
+        "https://hr.example.com/api/{v2}/employee/{1001}"
+      ],
+      "answer": [
+        2
+      ],
+      "explanation_es": "Los parámetros entre corchetes se expanden con su valor y se unen a la base URL; el ejemplo oficial produce http://staff.database.com/api/v1/employee/26855. Los corchetes no se mantienen, los parámetros no se convierten en query string y las llaves {} no son la sintaxis de Blue Prism.",
+      "sources": [
+        {
+          "title": "Actions",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Web%20API/HTML/api-actions.htm"
+        },
+        {
+          "title": "Parameters",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Web%20API/HTML/api-parameters.htm"
+        }
+      ]
+    },
+    {
+      "id": "API-030",
+      "objective": "2.2",
+      "type": "single",
+      "difficulty": 3,
+      "basis": "documented-fact",
+      "question": "A Template body must send a literal JSON array, for example \"colours\": [\"green\", \"red\"], but Blue Prism treats the bracketed text as a parameter reference. How should the template be written?",
+      "options": [
+        "Start the literal bracketed text with a double square bracket, e.g. [[\"green\", \"red\"]",
+        "Escape each bracket with a backslash, e.g. \\[\"green\", \"red\"\\]",
+        "Wrap the array in curly braces instead of square brackets",
+        "Switch the body content type to Single File, because templates cannot contain arrays"
+      ],
+      "answer": [
+        0
+      ],
+      "explanation_es": "La página de parámetros indica que, para usar corchetes sin referenciar un parámetro, el texto debe empezar con doble corchete '[['; en la petición enviada queda un solo corchete. La barra invertida no está documentada como escape, cambiar a llaves rompería el JSON, y las plantillas sí pueden contener arrays.",
+      "sources": [
+        {
+          "title": "Parameters",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Web%20API/HTML/api-parameters.htm"
+        }
+      ]
+    },
+    {
+      "id": "API-031",
+      "objective": "2.2",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "A common parameter 'region' has the initial value EU in the Web API definition and is exposed to processes. In a process, the Action stage sets the 'region' input to US. Which value is used when the API is called?",
+      "options": [
+        "EU, because values in the definition always take precedence",
+        "US, because a value entered as an input in the process action is used instead of the initial value",
+        "Both, sent as a comma-separated list",
+        "Neither; the action throws an exception because the parameter is defined twice"
+      ],
+      "answer": [
+        1
+      ],
+      "explanation_es": "Los parámetros se resuelven en el momento de la llamada: se toma el valor inicial de la definición, salvo que el parámetro esté expuesto y se haya dado un valor como input en la action, en cuyo caso se usa ese valor. No se combinan ni causan excepción.",
+      "sources": [
+        {
+          "title": "Parameters",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Web%20API/HTML/api-parameters.htm"
+        }
+      ]
+    },
+    {
+      "id": "API-032",
+      "objective": "2.2",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "A Web API definition has a common header Content-Type: application/json. One action that uploads XML defines an action-specific header Content-Type: application/xml. What is sent for that action?",
+      "options": [
+        "Content-Type: application/json, because common headers override action headers",
+        "Both Content-Type headers",
+        "No Content-Type header, because the conflict cancels both",
+        "Content-Type: application/xml, because the action-specific header value is used when names match"
+      ],
+      "answer": [
+        3
+      ],
+      "explanation_es": "Las peticiones combinan headers comunes y de la action; si tienen el mismo nombre, se usa el valor del header de la action (el ejemplo oficial muestra justo Content-Type sobrescrito). No se envían ambos ni se anulan.",
+      "sources": [
+        {
+          "title": "Headers",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Web%20API/HTML/api-headers.htm"
+        },
+        {
+          "title": "Actions",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Web%20API/HTML/api-actions.htm"
+        }
+      ]
+    },
+    {
+      "id": "API-033",
+      "objective": "2.2",
+      "type": "multi",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "Which of the following are documented Body Content types for a Web API action request? Choose two.",
+      "options": [
+        "Template",
+        "WSDL Envelope",
+        "Multiple Files",
+        "Form Data Builder",
+        "Binary Stream"
+      ],
+      "answer": [
+        0,
+        2
+      ],
+      "explanation_es": "Los tipos documentados son None, Template, Single File, Multiple Files y Custom Code. 'WSDL Envelope', 'Form Data Builder' y 'Binary Stream' no existen como tipos de cuerpo; para casos complejos (por ejemplo, form-urlencoded con lógica) se usa Template con parámetros o Custom Code.",
+      "sources": [
+        {
+          "title": "Actions",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Web%20API/HTML/api-actions.htm"
+        }
+      ]
+    },
+    {
+      "id": "API-034",
+      "objective": "2.2",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "A process must upload all invoice PDFs held in a collection to a document service in a single request. Which Body Content type is designed for this?",
+      "options": [
+        "Single File, called once per row",
+        "Template, with the file paths as parameters",
+        "Multiple Files, whose input parameter references the files from a collection stage",
+        "None, with the files attached as headers"
+      ],
+      "answer": [
+        2
+      ],
+      "explanation_es": "Multiple Files envía varios ficheros en la petición mediante un parámetro que referencia ficheros de un collection stage. Single File envía un único fichero desde un data item (llamarla una vez por fila no es 'un solo request'), Template envía texto (no ficheros) y None no lleva cuerpo.",
+      "sources": [
+        {
+          "title": "Actions",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Web%20API/HTML/api-actions.htm"
+        }
+      ]
+    },
+    {
+      "id": "API-035",
+      "objective": "2.2",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "A postcode service requires an API key in the query string (?api_key=...). The key must not be visible in the Web API definition or the process. Which configuration follows the documented approach?",
+      "options": [
+        "Store the key as the initial value of a common parameter and mark it as hidden",
+        "Store the key in an Environment Variable and reference it in the URL path",
+        "Use Basic authentication with the key as the username",
+        "Store the key in the password field of a credential, select the Custom authentication type with Expose to process, and use [Credential.Password] in the URL"
+      ],
+      "answer": [
+        3
+      ],
+      "explanation_es": "El ejemplo oficial de 'Web API custom credentials' guarda la API key en el password de una credencial, usa la autenticación Custom con Expose to process y pone [Credential.Password] en la URL; el proceso pasa el nombre de la credencial. El valor inicial de un parámetro y una Environment Variable no protegen el secreto como Credential Manager, y Basic envía usuario/contraseña en la cabecera, no en la query string.",
+      "sources": [
+        {
+          "title": "Web API custom credentials",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Web%20API/HTML/api-custom-credentials.htm"
+        },
+        {
+          "title": "Common authentication",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Web%20API/HTML/api-common-authentication.htm"
+        }
+      ]
+    },
+    {
+      "id": "API-036",
+      "objective": "2.2",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "A partner API uses HTTP Basic authentication and rejects the first unauthenticated request instead of sending a challenge. Which option in the Basic authentication settings addresses this?",
+      "options": [
+        "Disable Sending of Request",
+        "Enable Request Data Output Parameter",
+        "Authorization server request connection timeout",
+        "Pre-emptively send the authorization header"
+      ],
+      "answer": [
+        3
+      ],
+      "explanation_es": "Con 'Pre-emptively send the authorization header' la cabecera Basic se envía directamente con la petición, en lugar de esperar a una respuesta 'unauthorized'. Disable Sending of Request y Request Data son opciones de depuración, y el timeout del authorization server solo existe para los tipos OAuth 2.0.",
+      "sources": [
+        {
+          "title": "Common authentication",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Web%20API/HTML/api-common-authentication.htm"
+        }
+      ]
+    },
+    {
+      "id": "API-037",
+      "objective": "2.2",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "A developer configures OAuth 2.0 (Client Credentials) as the common authentication of a Web API definition. Which set of fields is configured in the definition?",
+      "options": [
+        "Algorithm, Audience, Subject and JWT Expiry",
+        "Authorization URI, Credential (holding the client ID and secret), Parameter name and Scope",
+        "Username, Password and Domain",
+        "Token, Token Type and Refresh Interval"
+      ],
+      "answer": [
+        1
+      ],
+      "explanation_es": "Para OAuth 2.0 (Client Credentials) se configuran Authorization URI, Credential (con client ID y secret), Parameter name (si se expone) y Scope. Algorithm, Audience, Subject y JWT Expiry son de OAuth 2.0 (JWT Bearer Token). Username/Password/Domain y Token/Refresh Interval no son los campos documentados de este tipo.",
+      "sources": [
+        {
+          "title": "Common authentication",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Web%20API/HTML/api-common-authentication.htm"
+        }
+      ]
+    },
+    {
+      "id": "API-038",
+      "objective": "2.2",
+      "type": "multi",
+      "difficulty": 3,
+      "basis": "documented-fact",
+      "question": "A developer is setting up OAuth 2.0 (JWT Bearer Token) authentication for a Web API. Which statements are correct according to the documentation? Choose two.",
+      "options": [
+        "Only the RSA SHA-256 signing algorithm is currently supported",
+        "HMAC SHA-256 with a shared secret is the default algorithm",
+        "The credential holds the JWT issuer and a PKCS8 private key in PEM base64-encoded format",
+        "The Subject field cannot contain parameters",
+        "The JWT is sent directly to the target API instead of to an authorization server"
+      ],
+      "answer": [
+        0,
+        2
+      ],
+      "explanation_es": "La documentación dice que solo se soporta RSA SHA-256 y que la credencial OAuth 2.0 (JWT Bearer Token) guarda el issuer y una clave privada PKCS8 en PEM base64. HMAC no está soportado, el campo Subject sí admite parámetros, y el JWT firmado se envía al authorization server, que devuelve el access token.",
+      "sources": [
+        {
+          "title": "Common authentication",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Web%20API/HTML/api-common-authentication.htm"
+        },
+        {
+          "title": "Web API credentials",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Web%20API/HTML/web-api-credentials.htm"
+        }
+      ]
+    },
+    {
+      "id": "API-039",
+      "objective": "2.2",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "A token for a legacy service is obtained by a separate object using a Code stage, and the Web API must then send it as Authorization: Bearer <token>. Which authentication type is intended for this?",
+      "options": [
+        "OAuth 2.0 (Client Credentials)",
+        "Basic",
+        "Bearer Token, with the token stored in a credential",
+        "None, with the token typed into the Base URL"
+      ],
+      "answer": [
+        2
+      ],
+      "explanation_es": "El tipo Bearer Token está pensado para cuando el token ya se ha obtenido (por ejemplo, con un code stage) y hay que enviarlo en la cabecera Authorization: Bearer; el token se guarda en una credencial. OAuth 2.0 Client Credentials obtiene el token él mismo, Basic envía usuario y contraseña, y poner el token en la URL no es seguro ni es lo documentado.",
+      "sources": [
+        {
+          "title": "Common authentication",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Web%20API/HTML/api-common-authentication.htm"
+        }
+      ]
+    },
+    {
+      "id": "API-040",
+      "objective": "2.2",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "One Web API definition is shared by processes for two business units, each with its own API credentials. The definition has a default credential selected. How can each process use its own credential?",
+      "options": [
+        "Select Expose to process for the authentication and pass the name of the alternative credential as the input parameter in the action",
+        "Create a copy of the Web API definition with the same name for each business unit",
+        "Change the default credential in System before each run",
+        "Pass the client secret value as a Text input to the action"
+      ],
+      "answer": [
+        0
+      ],
+      "explanation_es": "La credencial elegida en la definición es la que se usa por defecto, pero con 'Expose to process' aparece un input donde el proceso puede indicar el nombre de otra credencial. El nombre de la definición debe ser único en el entorno, cambiar la configuración antes de cada ejecución no es viable, y pasar el secret como texto lo expone.",
+      "sources": [
+        {
+          "title": "Common authentication",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Web%20API/HTML/api-common-authentication.htm"
+        }
+      ]
+    },
+    {
+      "id": "API-041",
+      "objective": "2.2",
+      "type": "single",
+      "difficulty": 3,
+      "basis": "documented-fact",
+      "question": "A Basic-authenticated Web API call fails at runtime, although the password works in a browser. The password contains the character 'é'. What does the Web API credentials documentation explain?",
+      "options": [
+        "Passwords are converted to UTF-16 and the API rejects them",
+        "Passwords longer than 16 characters are truncated",
+        "Only the first 128 ASCII characters are allowed; other characters are replaced with ? and the login fails",
+        "Accented characters must be entered in Additional Properties instead of the password field"
+      ],
+      "answer": [
+        2
+      ],
+      "explanation_es": "La documentación indica que, para tipos con usuario y contraseña, el protocolo HTTP solo admite los primeros 128 caracteres ASCII; los demás se sustituyen por '?' y el login falla. No se habla de UTF-16 ni de truncar a 16 caracteres, y poner la contraseña en Additional Properties no la usa la autenticación Basic.",
+      "sources": [
+        {
+          "title": "Web API credentials",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Web%20API/HTML/web-api-credentials.htm"
+        }
+      ]
+    },
+    {
+      "id": "API-042",
+      "objective": "2.2",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "A Web API action defines an output 'CustomerId' using the JSON Path $..customerId. For one request the response contains three customerId values. What happens?",
+      "options": [
+        "The first match is returned",
+        "An exception is thrown in the process",
+        "The output returns an empty data item",
+        "The values are concatenated into a comma-separated Text value"
+      ],
+      "answer": [
+        1
+      ],
+      "explanation_es": "Si el JSONPath encuentra varias coincidencias posibles, se lanza una excepción en el proceso. Si no encuentra ninguna, el output devuelve un data item o colección vacío. No se devuelve la primera coincidencia ni se concatenan los valores.",
+      "sources": [
+        {
+          "title": "Extract response data with JSONPath",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Web%20API/HTML/api-response.htm"
+        }
+      ]
+    },
+    {
+      "id": "API-043",
+      "objective": "2.2",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "A response contains a 'staff-database' object with an 'employee' array whose records have id, name and salary fields. Which JSON Path returns only the employee records with a salary below 40000?",
+      "options": [
+        "$.staff-database.employee.salary<40000",
+        "$..employee[?(@.salary<40000)]",
+        "$..employee[salary<40000]",
+        "$.staff-database[*]"
+      ],
+      "answer": [
+        1
+      ],
+      "explanation_es": "El filtro ?() con @ (elemento actual) es la sintaxis documentada: $..employee[?(@.salary<40000)] filtra los registros con salario menor que 40000. Las opciones primera y tercera no son JSONPath válido (sin ?() ni @), y $.staff-database[*] devuelve todos los hijos sin filtrar.",
+      "sources": [
+        {
+          "title": "Extract response data with JSONPath",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Web%20API/HTML/api-response.htm"
+        }
+      ]
+    },
+    {
+      "id": "API-044",
+      "objective": "2.2",
+      "type": "single",
+      "difficulty": 3,
+      "basis": "documented-fact",
+      "question": "A response must be transformed with calculations before it is returned, so an output is configured with the Custom Code method. How are the outputs populated?",
+      "options": [
+        "The code must return a single JSON string, which Blue Prism then parses with JSON Path",
+        "The code writes values into Environment Variables that are then read by the process",
+        "Custom Code can only be used for request bodies, not for responses",
+        "The outputs are ref parameters that the code must assign"
+      ],
+      "answer": [
+        3
+      ],
+      "explanation_es": "La página de actions indica que, con el método Custom Code, los outputs son parámetros ref que el código debe asignar. El código no devuelve una cadena para un segundo análisis con JSON Path, no escribe Environment Variables, y Custom Code se puede usar tanto para el body como para la respuesta.",
+      "sources": [
+        {
+          "title": "Actions",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Web%20API/HTML/api-actions.htm"
+        }
+      ]
+    },
+    {
+      "id": "API-045",
+      "objective": "2.2",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "Several actions in a Web API definition need the same C# helper function to build request bodies, and the code uses a third-party DLL. Where should this be configured?",
+      "options": [
+        "In a separate business object called from every action",
+        "In each action's Custom Code body, copying the function and the DLL reference",
+        "In the Common Code area: Code options (language, references and namespace imports) and Shared code for the helper function",
+        "In the Global Code of the process that calls the Web API"
+      ],
+      "answer": [
+        2
+      ],
+      "explanation_es": "El Common Code de la definición tiene Code options (lenguaje Visual Basic o C#, librerías de terceros y Namespace Imports) y Shared code para funciones y propiedades comunes a toda la API. Copiar el código en cada action va contra la reutilización, una action de Web API no llama a otro business object, y el código del proceso no está disponible dentro de la definición.",
+      "sources": [
+        {
+          "title": "Common code",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Web%20API/HTML/api-common-code.htm"
+        }
+      ]
+    },
+    {
+      "id": "API-046",
+      "objective": "2.2",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "A third-party API returns 409 Conflict when a record already exists, and the process must treat that case differently from other failures. How does a Web API action behave, and how should the developer handle it?",
+      "options": [
+        "The action completes normally and returns the status code in a built-in output, so a Decision stage is enough",
+        "The action retries automatically three times and then marks the item as exceptioned",
+        "The action returns empty outputs without raising anything, so the developer must check every output for blanks",
+        "The action throws an exception without producing outputs; the developer catches it with Block, Recover and Resume and parses the exception message, which contains the HTTP status, headers and body"
+      ],
+      "answer": [
+        3
+      ],
+      "explanation_es": "Ante un timeout o un status 4xx/5xx, el Web API Action stage lanza una excepción y no produce outputs. El mensaje tiene un formato estándar con status, headers y body, que se puede analizar tras capturar la excepción con Block/Recover/Resume. No hay un output de status integrado que permita completar normalmente, ni reintentos automáticos, ni fallo silencioso.",
+      "sources": [
+        {
+          "title": "Actions",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Web%20API/HTML/api-actions.htm"
+        }
+      ]
+    },
+    {
+      "id": "API-047",
+      "objective": "2.2",
+      "type": "multi",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "A developer wants to inspect exactly what a new Web API action would send, without calling the production endpoint. Which two action settings should they combine? Choose two.",
+      "options": [
+        "Enable Request Data Output Parameter",
+        "Pre-emptively send the authorization header",
+        "Disable Sending of Request",
+        "Expose to process",
+        "Encoding for API"
+      ],
+      "answer": [
+        0,
+        2
+      ],
+      "explanation_es": "La documentación propone usar Disable Sending of Request junto con Enable Request Data Output Parameter: la petición se genera y se guarda en el output Request Data, pero no se envía al servidor. La cabecera Basic pre-emptiva, Expose to process y Encoding for API no sirven para depurar la petición.",
+      "sources": [
+        {
+          "title": "Actions",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Web%20API/HTML/api-actions.htm"
+        }
+      ]
+    },
+    {
+      "id": "API-048",
+      "objective": "2.2",
+      "type": "single",
+      "difficulty": 1,
+      "basis": "documented-fact",
+      "question": "A developer added a new action to a Web API definition, but it does not appear in the list of actions in Process Studio. Which action setting should be checked first?",
+      "options": [
+        "Disable Sending of Request",
+        "Enabled",
+        "Enable Request Data Output Parameter",
+        "HTTP request connection timeout"
+      ],
+      "answer": [
+        1
+      ],
+      "explanation_es": "Las actions deben estar 'Enabled' para poder seleccionarse en objetos y procesos. Disable Sending of Request y Request Data cambian el comportamiento en ejecución pero no la visibilidad, y el timeout es un ajuste avanzado de la definición.",
+      "sources": [
+        {
+          "title": "Actions",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Web%20API/HTML/api-actions.htm"
+        }
+      ]
+    },
+    {
+      "id": "API-049",
+      "objective": "2.2",
+      "type": "single",
+      "difficulty": 3,
+      "basis": "documented-fact",
+      "question": "A Web API uses OAuth 2.0 (Client Credentials). The token server is slow, while the resource API itself answers quickly. Which Advanced setting controls how long Blue Prism waits for the token server before throwing an exception?",
+      "options": [
+        "HTTP request connection timeout",
+        "JWT Expiry",
+        "Authorization server request connection timeout",
+        "Encoding for API"
+      ],
+      "answer": [
+        2
+      ],
+      "explanation_es": "'Authorization server request connection timeout' es el tiempo máximo de espera de la respuesta del authorization server, y solo está disponible con OAuth 2.0 (Client Credentials) y OAuth 2.0 (JWT Bearer Token). 'HTTP request connection timeout' es para las peticiones a la API, JWT Expiry es la caducidad del JWT y Encoding for API es la codificación de la respuesta.",
+      "sources": [
+        {
+          "title": "Basic settings",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Web%20API/HTML/api-basic-settings.htm"
+        }
+      ]
+    },
+    {
+      "id": "API-050",
+      "objective": "2.2",
+      "type": "single",
+      "difficulty": 3,
+      "basis": "documented-fact",
+      "question": "On Blue Prism 7.4.1 or later, accented characters in a Web API response appear corrupted because the service does not declare the character encoding in its response headers. Which setting is designed for this?",
+      "options": [
+        "Encoding for API in the Advanced settings of the definition",
+        "A common header Accept-Charset added to the definition",
+        "The Data Type of the output parameter set to Binary",
+        "The Template body type"
+      ],
+      "answer": [
+        0
+      ],
+      "explanation_es": "'Encoding for API' (disponible desde 7.4.1) define la codificación usada para la respuesta, para poder leerla aunque la cabecera no la declare. Accept-Charset solo pide una codificación al servidor y no cambia cómo Blue Prism interpreta la respuesta, Binary no da texto legible y Template se refiere al cuerpo de la petición.",
+      "sources": [
+        {
+          "title": "Basic settings",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Web%20API/HTML/api-basic-settings.htm"
+        }
+      ]
+    },
+    {
+      "id": "API-051",
+      "objective": "2.2",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "A Web API definition built in the development environment must be promoted to test together with the processes that use it. What is the documented mechanism, and which permission does the importing user need for the Web API component?",
+      "options": [
+        "Export the definition as a .bpobject file; the user needs Import Business Object",
+        "Copy the definition rows between databases; the user needs db_datawriter",
+        "Recreate it manually; Web API definitions cannot be moved between environments",
+        "Add it to a Release Manager package and import the .bprelease; the user needs System Manager - Business Objects - Web API Services in addition to Import Release"
+      ],
+      "answer": [
+        3
+      ],
+      "explanation_es": "Los packages de Release Manager pueden contener Web API definitions, y la tabla de importación pide 'System Manager – Business Objects – Web API Services' para el componente Web API, además de Import Release. Las Web API no son .bpobject, copiar filas de la BD no es un método soportado, y sí se pueden mover entre entornos.",
+      "sources": [
+        {
+          "title": "Release manager",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/relman.html"
+        },
+        {
+          "title": "Import a release",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/relman-import-release.html"
+        }
+      ]
+    },
+    {
+      "id": "API-052",
+      "objective": "2.2",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "A process must consume a legacy SOAP service that publishes a WSDL 1.1 document. How is it configured natively in Blue Prism v7?",
+      "options": [
+        "As a Web API Service with a Template body containing the SOAP envelope, which is the only supported option",
+        "In System > Objects > SOAP web services, adding a web service from the WSDL URL, choosing the methods to expose and naming the service, which then appears as a business object",
+        "By exposing a Blue Prism process as a web service",
+        "By importing the WSDL through Release Manager"
+      ],
+      "answer": [
+        1
+      ],
+      "explanation_es": "Los servicios SOAP se configuran en System > Objects > SOAP web services con el asistente: URL del WSDL, elegir el servicio si hay varios, elegir métodos y darle nombre; luego aparecen como business objects en Process Studio. Solo se soportan WSDL 1.1, 1.2 o 2. Exponer un proceso como web service es lo contrario (publicar, no consumir), y Release Manager no importa WSDL. Una plantilla SOAP en Web API sería técnicamente posible, pero no es 'la única opción'.",
+      "sources": [
+        {
+          "title": "Web services",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/helpWebServices.htm"
+        },
+        {
+          "title": "SOAP web services",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/frmWebServices.htm"
+        }
+      ]
+    },
+    {
+      "id": "API-053",
+      "objective": "2.2",
+      "type": "single",
+      "difficulty": 3,
+      "basis": "best-practice",
+      "question": "A credential used by a production Web API holds an OAuth 2.0 client secret. The security team wants only the relevant processes and resources to be able to use it. What does the Blue Prism documentation recommend?",
+      "options": [
+        "Leave access rights open and rely on the secret being masked in the interactive client",
+        "Store the secret in an Environment Variable of type Password instead",
+        "Restrict the credential's Access Rights by security role, make sure the runtime resources authenticate with an account that holds those roles, and give the same roles to developers who need it for building or debugging",
+        "Hard-code the secret in the Shared code of the Web API definition so it never appears in Credential Manager"
+      ],
+      "answer": [
+        2
+      ],
+      "explanation_es": "La página de credenciales de Web API recomienda configurar las Access Rights para que solo cuentas con los roles adecuados accedan a cada credencial; los roles deben tenerlos los usuarios que construyen o depuran y las cuentas con las que se autentican los runtime resources. Dejarlo abierto, usar una Environment Variable o poner el secret en el código contradice el uso seguro de Credential Manager.",
+      "sources": [
+        {
+          "title": "Web API credentials",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Web%20API/HTML/web-api-credentials.htm"
+        }
+      ]
+    }
+  ],
+  "labs": [
+    {
+      "objective": "2.1",
+      "title_es": "Obtener un token y consultar Work Queues con la Blue Prism API",
+      "steps_md": "**Requisitos**: entorno v7.x con Blue Prism API instalada y Authentication Server (Hub), o 7.6 con Identity Server. Pide a tu administrador una service account de pruebas (permiso *Blue Prism API*) con un rol que tenga *Read Access to Queue Management*.\n\n1. En el cliente interactivo: *System > Security - Users* > menú > **Synchronize users with Authentication Server** y comprueba que la service account aparece; asígnale el rol.\n2. Pide el token (Postman o curl):\n```\ncurl --request POST --url \"https://<authserver>/connect/token\" --header \"content-type: application/x-www-form-urlencoded\" --data \"grant_type=client_credentials\" --data \"client_id=<id>\" --data \"client_secret=<secret>\"\n```\n3. Copia `access_token` y llama a `GET https://<apihost>/api/v7/workqueues` con la cabecera `Authorization: Bearer <token>`.\n4. Elige un `id` de cola y llama a `GET /api/v7/workqueues/{id}/items?itemsPerPage=5&sortBy=LoadedDesc`. Usa el `pagingToken` de la respuesta en una segunda llamada.\n5. Quita el permiso de colas del rol, **recicla el application pool** de la API, pide un token nuevo y repite: deberías recibir **403**. Prueba una llamada sin cabecera: **401**.\n\n**Resultado esperado**: entiendes el flujo client credentials -> Bearer, la paginación con pagingToken y la diferencia entre 401 y 403."
+    },
+    {
+      "objective": "2.1",
+      "title_es": "Cargar items en una cola y gestionar sesiones vía API",
+      "steps_md": "1. Crea una cola de pruebas con key field `CaseId` (sin cifrar o con clave en base de datos).\n2. Haz `POST /api/v7/workqueues/{id}/items/batch` con un array de 2 items:\n```json\n[{\"data\":{\"rows\":[{\"CaseId\":{\"valueType\":\"Text\",\"value\":\"C-001\"},\"Amount\":{\"valueType\":\"Number\",\"value\":120}}]},\"priority\":1,\"tags\":[\"API\"],\"status\":\"Loaded via API\"}]\n```\n3. Comprueba en Control Room que los items tienen tag, priority y status. Anota los `ids` de la respuesta 201.\n4. Marca uno como excepción con un proceso de prueba y fuérzalo a reintentar con `POST /api/v7/workqueues/{id}/items/{itemId}/attempts` (requiere *Full Access to Queue Management*).\n5. Crea una sesión: `POST /api/v7/sessions` con `processId` y `resourceId` (búscalos con `GET /api/v7/processes` y `GET /api/v7/resources`). Prueba `PATCH /api/v7/sessions/{id}` con `{\"status\":\"Running\"}` y después `Stopping`. Crea otra sesión y bórrala con `DELETE` mientras está pending.\n\n**Resultado esperado**: items visibles en la cola y sesiones controladas desde la API; prueba también `PATCH` con `Completed` (estado no admitido por la operación) y anota qué código de error devuelve tu versión."
+    },
+    {
+      "objective": "2.2",
+      "title_es": "Crear una Web API definition con parámetros, JSONPath y gestión de errores",
+      "steps_md": "Usa una API pública de pruebas que devuelva JSON (por ejemplo una API REST de ejemplo de tu empresa o un mock local).\n\n1. *System > Objects > Web API Services > Add Service*. Nombre `Demo API`, Base URL del servicio. Revisa *Advanced settings* (timeouts).\n2. Añade un **common parameter** `version` con valor inicial y marcado como expuesto. Añade un common header `Accept: application/json`.\n3. Crea la action `Get Item`: Method GET, URL Path `/api/[version]/items/[id]`, parámetro `id` (Number, expuesto), Body **None**.\n4. En **Response** añade outputs con JSON Path, p. ej. `Name` = `$.name` (Text).\n5. Marca **Enable Request Data Output Parameter** y **Disable Sending of Request**; llama a la action desde un proceso y revisa *Request Data* (URL expandida y headers).\n6. Quita Disable Sending of Request y prueba un id inexistente para provocar un 404: envuelve la action en un **Block** con **Recover/Resume** y guarda el mensaje de excepción (status, headers, body).\n7. Prueba un JSONPath que devuelva varias coincidencias (p. ej. `$..id` sobre una lista) y observa la excepción.\n\n**Resultado esperado**: la action aparece como business object en el Action stage, los outputs se rellenan y los errores HTTP se gestionan con Block/Recover/Resume."
+    },
+    {
+      "objective": "2.2",
+      "title_es": "Autenticación con Credential Manager: API key Custom y OAuth 2.0 Client Credentials",
+      "steps_md": "1. En *System > Security > Credentials* crea `Demo API Key` (tipo General) con la clave en el campo password. Restringe sus **Access Rights** a un rol de pruebas.\n2. En tu Web API definition elige **Custom** en Common Authentication con **Expose to process** y un parámetro (p. ej. `Credential`). En la URL de una action añade `?api_key=[Credential.Password]`.\n3. Desde el proceso pasa el nombre de la credencial entre comillas en el input y revisa *Request Data*: la clave aparece en la petición pero no en la definición ni en el proceso.\n4. (Opcional, si tienes la Blue Prism API) Crea una credencial **OAuth 2.0 (Client Credentials)** con el client ID y el secret de la service account, y una nueva Web API con autenticación OAuth 2.0 (Client Credentials), Authorization URI `https://<authserver>/connect/token`, Base URL de la API y una action `GET /api/v7/workqueues` con un output JSON Path `$.items[0].name`.\n5. Exporta un package con la Web API y las credenciales en Release Manager e importa la release en otro entorno de pruebas; fíjate en los permisos que te pide.\n\n**Resultado esperado**: sabes cuándo usar Custom, Bearer Token u OAuth 2.0 y cómo proteger los secretos con Credential Manager."
+    }
+  ],
+  "open_doubts": [
+    "Permission for POST /api/v7/workqueues/{id}/items/batch: the API reference says 'Full Access to Queue Management', but the user-permissions page summary suggested any queue management permission. No question relies on it.",
+    "The 7.6 infrastructure FAQ still says Authentication Server is required, while the 7.6 API guides add Identity Server for Enterprise-only setups. API-024 is framed explicitly for 7.6 Enterprise-only, following the API configuration and prerequisites pages.",
+    "The exact session lifecycle via the API (whether PATCH status Running is what starts a pending session created with POST /sessions) is not described in prose; questions only state the documented accepted values (Running, Stopping, Stopped).",
+    "The Digital Exchange pages (Postman collection for the Blue Prism API, Utility - HTTP VBO) are rendered with JavaScript and could not be read, so no questions are based on them; Utility - HTTP is not covered.",
+    "The Web API exception type name (e.g. which exception type a 4xx raises) is not documented; questions only cite the documented behaviour (exception, no outputs, standard message with status, headers and body).",
+    "The token request scope parameter is not shown in the official curl example (only grant_type, client_id, client_secret), although the OpenAPI declares bp-api and bpserver scopes. No question asks whether scope is mandatory.",
+    "Queue item filter syntax in the query string (e.g. how keyValue eq/ctn/strtw filters are serialized) is not clearly documented, so no question covers it."
+  ]
+}

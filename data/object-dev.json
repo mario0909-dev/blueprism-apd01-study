@@ -1,0 +1,2041 @@
+{
+  "cluster": "object-dev",
+  "title_es": "Desarrollo de objetos",
+  "objectives": [
+    "1.1",
+    "1.2",
+    "1.3",
+    "1.4"
+  ],
+  "summary": [
+    {
+      "objective": "1.1",
+      "title_es": "Valores dinámicos y comodines en atributos espiados",
+      "body_md": "### Cómo identifica Blue Prism un elemento\nAl espiar un elemento, Application Modeller captura una lista de **attributes** (WindowText, ClassName, Ordinal, Web ID...). En tiempo de ejecución Blue Prism busca el elemento que cumpla **todos los atributos marcados \"In Use\"**. Desmarcar *In Use* indica a Object Studio que ignore ese atributo. El objetivo es un conjunto **corto, estable y único**.\n\n### Match types (tipos de coincidencia)\n| Match Type | Uso |\n|---|---|\n| Equal | Valor exacto |\n| Not Equal | Cualquier valor salvo el dado |\n| Less than / Greater than / Less than or Equal / Greater than or Equal | Atributos numéricos |\n| Wildcard | Texto con comodines |\n| Reg Ex | Texto con expresión regular (.NET, compatible Perl 5) |\n| Range | Numérico inclusivo con sintaxis `X..Y` (dos puntos) |\n| Dynamic | El valor se suministra en tiempo de ejecución desde Read, Write, Navigate y Wait |\n\nLos tipos disponibles dependen del **tipo de dato** del atributo: Wildcard y Reg Ex para texto; Greater/Less than para números.\n\n### Sintaxis Wildcard\n- `*` = cualquier secuencia de caracteres (incluida ninguna). Ej.: `Customer Details - *`.\n- `?` = exactamente un carácter.\n- `#` = exactamente un dígito. Ej.: `Decision#` coincide con Decision1…Decision9.\n- En atributos **Web Path/XPath** (docs 7.4+), `?` y `#` **no** están soportados con Wildcard; `*` sí (con Equal y Wildcard).\n\n### Dynamic: cómo llega el valor\n- Al elegir **Dynamic**, el campo *Value* del atributo queda deshabilitado en Application Modeller.\n- En cada stage **Read, Write, Navigate o Wait** que use el elemento se habilita el botón **Params / \"...\"**; si el elemento no es dinámico el botón está deshabilitado.\n- En el formulario *Element parameters* se lista cada atributo dinámico (nombre y tipo) y se le da una **expresión** de Blue Prism: normalmente un data item arrastrado; los literales van **entre comillas**.\n- En ese formulario se puede comparar por igualdad, menor/mayor (números), wildcard (texto) o not equal. Por tanto Dynamic + Wildcard es posible: el valor llega en ejecución y se compara como patrón.\n- Buena práctica: si el mismo valor dinámico se usa en muchos stages, calcularlo en un **Calculation** a un data item (o colección) y reutilizarlo, controlando cuándo se refresca.\n- Para localizar todos los stages que usan un elemento: **element search** (búsqueda de elementos).\n\n### Elegir atributos estables (Choosing attributes)\n- **WindowText**: útil pero no si vas a escribir en el campo o si cambia de forma impredecible (si es predecible → Dynamic).\n- **ClassName**: suele ser estable; **UIA Class Name** puede cambiar con actualizaciones del SO.\n- **Ordinal**: útil, pero cambia en apps multihilo/MDI o si faltan elementos en pantallas \"especiales\".\n- **X, Y, Width, Height**: evitar (resolución, tamaño/maximizado de ventana).\n- **Visible / Enabled**: ideales en **Wait** (detectar estado \"listo\"). **Active**: detectar diálogos modales de error.\n- **AA Unavailable** es más fiable que Win32 Enabled para botones individuales de una toolbar.\n- **UIA Automation Id** y **UIA Control Type**: independientes del idioma; **UIA Localized Control Type**: depende del idioma local.\n- Atributos con **valor nulo** deben desmarcarse.\n\n### Match Index, Match Reverse y Ancestor Count (Match optimization)\n- **Match Index**: la búsqueda se detiene al encontrar el N-ésimo elemento. Riesgo: se pierde la detección de duplicados y el orden puede variar. En UIA, Match Index = 1 devuelve el primero sin buscar duplicados (más rápido); otro valor u omitirlo → se busca en todo el árbol y se devuelve el N-ésimo o una excepción por duplicados.\n- **Match Reverse**: invierte la dirección de búsqueda; **solo tiene efecto junto con Match Index**.\n- **Ancestor Count**: optimiza solo en **AA y Java**.\n- *Match Index garantiza unicidad, no corrección*: el desarrollador debe asegurar que el primero es el correcto.\n\n### Otras herramientas de Application Modeller\n- **Highlight**: dibuja un borde rojo y permite medir el tiempo de identificación (un mal ajuste puede pasar de 1 s a 30 s).\n- **Element mask** (Copy/Paste Element Mask): copia configuración *In Use* y *Match Type*, **no los valores**.\n- Agrupar elementos en el árbol (Add Child Element) es **solo organizativo**: no afecta al comportamiento.\n- El **filtro** del árbol no distingue mayúsculas y **no** soporta wildcard ni regex.\n- Errores típicos: *elemento no encontrado* (atributo volátil marcado, valor nulo, dinámico mal alimentado) o *más de un elemento coincide* (atributos insuficientes: añadir uno discriminante o, con cuidado, Match Index).",
+      "key_points_es": [
+        "Match types: Equal, Not Equal, <, >, <=, >=, Wildcard, Reg Ex, Range (X..Y) y Dynamic.",
+        "Wildcard: * = cero o más caracteres, ? = un carácter, # = un dígito.",
+        "Dynamic deshabilita el valor en el modeller; se rellena con el botón Params (...) en Read/Write/Navigate/Wait.",
+        "En Element parameters los literales van entre comillas (es una expresión Blue Prism).",
+        "Match Reverse solo funciona combinado con Match Index.",
+        "Match Index asegura unicidad, no que sea el elemento correcto.",
+        "Evitar X/Y/Width/Height; desmarcar atributos con valor nulo.",
+        "Element mask copia In Use y Match Type, no valores.",
+        "Agrupar elementos en el árbol no cambia el comportamiento del objeto."
+      ],
+      "sources": [
+        {
+          "title": "Application Modeller (BP 7.6)",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/frmIntegrationAssistant.htm"
+        },
+        {
+          "title": "Wildcards and regular expressions (BP 7.3)",
+          "url": "https://documentation.blueprism.com/bp-7-3/en-us/helpWildcardsAndRegex.htm"
+        },
+        {
+          "title": "Element parameters",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/frmElementParams.htm"
+        },
+        {
+          "title": "Choosing attributes",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/helpChoosingRequiredAttributes.htm"
+        },
+        {
+          "title": "Match optimization",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/helpMatchOptimisation.htm"
+        },
+        {
+          "title": "UI automation attributes",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/attributes-uia.html"
+        },
+        {
+          "title": "Application Modeller - An example for tuning attributes",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Guides/attribute-tuning/attribute-tuning-example.htm"
+        },
+        {
+          "title": "Attribute tuning - An iterative process",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Guides/attribute-tuning/attribute-tuning-iterative-process.htm"
+        }
+      ]
+    },
+    {
+      "objective": "1.2",
+      "title_es": "Spying avanzado de elementos web con CSS selector y XPath",
+      "body_md": "### Opciones para automatizar navegadores en v7\n| Mecanismo | Claves |\n|---|---|\n| **Extensiones Blue Prism** (Chrome, Edge) | Mecanismo nativo; usan un *native messaging host* (`com.blueprism.messaging`, debe estar en la allowlist si una GPO bloquea native messaging). Atributos **Web ...** |\n| **Firefox** | Extensión disponible solo hasta **7.1.2**; no se instala desde **7.2** |\n| **Chromium spy mode** | Electron (7.4) y Chrome/Edge (**7.5+**). No requiere extensión; requiere **debug port** y (desde Chrome 136) **user data dir no por defecto**. Atributos **Chromium ...** |\n| **UI Automation** | Requiere lanzar con `--force-renderer-accessibility`; menos rendimiento y mayor CPU |\n| **HTML mode** | Modo heredado (Internet Explorer) |\n\n### Atributos web clave (extensión)\n- **Web ID**, **Web Class**, **Web Element Type**, **Web Name**, **Web Text**, **Web Value**, **Web Page Address**, **Web Path/XPath**, **Web CSS Selector**.\n- **Web CSS Selector**: alternativa a XPath; `#login_button` selecciona por id y `.red` por clase. Para selectores básicos (solo id, clase o tipo) es preferible usar **Web ID / Web Class / Web Element Type**.\n- **Web Path/XPath**: ruta en el DOM (p.ej. `HTML/BODY(1)/TABLE(4)`). En webs modernas/SPA suele cambiar → no usar como ancla estática; se puede hacer **Dynamic** (técnica avanzada) o generalizar con `*`.\n- Ejemplo de la guía: dos botones cuya ruta solo difiere en `LI[5]` vs `LI[6]` → un único elemento con atributo **dinámico** en vez de dos elementos.\n- **Web Page Address** estático limita la reutilización del objeto (solo funciona con esa URL exacta); se puede usar `*`.\n- Las herramientas **F12** del navegador (Ctrl+Shift+C) permiten copiar XPath y selector CSS.\n- En Chromium mode, **Chromium Page Address** ayuda a elegir el elemento correcto en multi-pestaña.\n\n### Asistente de Application Modeller (navegador)\n- *Browser-based Application (Chrome or Edge Chromium)*: lanzar desde ejecutable o **attach** a uno en ejecución.\n- **Target page title** (solo attach): Blue Prism añade un `*` al final del título.\n- **Start page URL**: varias URL y parámetros de línea de comandos separados por espacio.\n- **Wait for extension to load**: espera a que cargue la extensión antes de navegar (entornos lentos).\n- La extensión solo es compatible con Application Manager **Embedded**.\n\n### Varias instancias y pestañas\n- **Tracking ID**: salida de Launch/Attach en Navigate (data item Text), entrada en Read, Write, Wait y Detach/Terminate para interactuar solo con esa instancia.\n- Opción **Only interact with elements on the active browser tab**: activada por defecto (más consistente).\n- Chromium mode se adjunta a **una instancia concreta**: para dos instancias hacen falta **dos objetos**, cada uno con **puerto y perfil distintos**. No puede usar AA/UIA/Region/Smart Vision como modos alternativos ni existe en Enhanced Application Modeller. No se pueden migrar automatizaciones de extensión a Chromium mode.\n\n### JavaScript\n- **Insert / Invoke JavaScript** requieren lanzar el navegador con `--remote-debugging-port=9222` (cualquier puerto libre). Desde **7.2** viene incluido de serie (antes Browser Automation Agent); en **7.1** MV3 nativo sin JS.\n- Desde Chrome 136: también `--user-data-dir=...` no por defecto.\n- Necesita **web driver** (chromedriver/msedgedriver) con la **misma versión mayor** que el navegador (o Selenium Manager).\n- Procesos visibles: BluePrism.NativeMessagingHost.exe, BluePrism.JavaScriptInvoker.exe y chromedriver.exe.\n- **Invoke JavaScript Event** (Navigate): Event Class, Event Type (p.ej. \"click\") y Event Arguments en JSON.\n\n### Ajuste de atributos (best practice)\nLista corta, sin valores nulos, Highlight para medir tiempos, probar varios spy modes y hacer regresión por navegador.",
+      "key_points_es": [
+        "Firefox: última versión con extensión 7.1.2; desde 7.2 solo Chrome y Edge.",
+        "CSS selector: #id y .clase; para casos simples usar Web ID/Web Class/Web Element Type.",
+        "XPath dinámico en SPA: no usar como ancla estática; generalizar o Dynamic.",
+        "Insert/Invoke JavaScript: --remote-debugging-port + web driver de la misma versión mayor (+ --user-data-dir desde Chrome 136).",
+        "Tracking ID: salida de Launch, entrada en Read/Write/Wait/Detach.",
+        "Chromium spy mode (Chrome/Edge desde 7.5): un objeto por instancia, puerto y perfil únicos.",
+        "UIA en Chrome/Edge: --force-renderer-accessibility, alto consumo de CPU.",
+        "Target page title: Blue Prism añade * al final."
+      ],
+      "sources": [
+        {
+          "title": "Web page attributes",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/attributes-webpage.htm"
+        },
+        {
+          "title": "Chromium attributes",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/attributes-chromium.htm"
+        },
+        {
+          "title": "Chrome and Edge integration",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Guides/chrome-firefox/chrome-firefox.htm"
+        },
+        {
+          "title": "Chrome, Edge, and Firefox integration (BP 7.1)",
+          "url": "https://documentation.blueprism.com/bp-7-1/en-us/Guides/chrome-firefox/chrome-firefox.htm"
+        },
+        {
+          "title": "Automate Chrome and Edge with the Application Modeller",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Guides/chrome-firefox/application-modeller-chrome-firefox.htm"
+        },
+        {
+          "title": "Automate Chrome and Edge with Chromium spy mode or UIA",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Guides/chrome-firefox/chrome-firefox-uia.htm"
+        },
+        {
+          "title": "Chromium spy mode",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/application-model-setup/spy-modes/spy-chromium-overview.htm"
+        },
+        {
+          "title": "Blue Prism Enterprise 7.5 release notes",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/release-notes/rn-7-5.htm"
+        },
+        {
+          "title": "Application Modeller - An example for tuning attributes",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Guides/attribute-tuning/attribute-tuning-example.htm"
+        },
+        {
+          "title": "Getting to know the target web site",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Guides/attribute-tuning/attribute-tuning-target-web-site.htm"
+        },
+        {
+          "title": "Match optimization",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/helpMatchOptimisation.htm"
+        },
+        {
+          "title": "Navigate stage",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/frmStagePropertiesNavigate.htm"
+        }
+      ]
+    },
+    {
+      "objective": "1.3",
+      "title_es": "Sub-procesos y wrapper objects para secuencias comunes",
+      "body_md": "### Capas de la solución\n**Process → Object → Application**. La lógica de negocio va en el **process**; el **object** es la herramienta que da al proceso la mecánica para manejar la aplicación. Los objetos **no deben contener lógica de negocio** (\"despite the name!\").\n\n### Object Design Guide – 5 reglas de oro\n1. Diseño **multi-objeto** (regla práctica: **un objeto por pantalla**).\n2. Acciones pequeñas, una tarea concreta (read, write, navigate).\n3. Sin lógica de negocio específica del proceso en el objeto.\n4. **Inputs** para decidir qué datos se escriben (aunque hoy el valor sea fijo).\n5. **Outputs** para devolver valores leídos; el proceso aplica las reglas.\n\nInconvenientes del objeto único (\"mega object\"): un solo desarrollador a la vez, todo el objeto se carga en memoria, cualquier cambio afecta a todos los procesos (más regresión), objeto y application model grandes. El diseño de objeto único solo es adecuado para PoC de un desarrollador o **utility objects** sin application modeller.\n\nEjemplo típico: objeto **Basic Actions** (Launch, Login, Close, Go Home); el resto de objetos (uno por pantalla) tienen acción **Attach**. Buena práctica: Attach comprueba primero si ya está adjunto (adjuntar de nuevo da error) y las demás acciones llaman a Attach como primer paso. Nombres: `{Application - Screen}`; acciones genéricas (Write Data, Read Data...).\n\n### Shared application model\nSi no se puede hacer Attach a la aplicación, un objeto marcado **Shareable** (Initialise → propiedades → pestaña Information) mantiene el modelo y otros objetos lo **comparten** (wizard: *Share the application model of another object*). Las llamadas a objetos shared/shareable van a **una única instancia**; con objetos no compartidos cada uso de Action stage crea una nueva instancia del modelo y la aplicación. Para varias instancias de una app con modelo compartido → usar sub-procesos.\n\n### Sub-procesos vs wrapper objects\n- Un proceso puede llamar a otro como hijo (Process stage). **A diferencia de un objeto, un child process no se conserva en memoria**: al terminar, su memoria se libera al .NET Garbage Collector; si se llama repetidamente (p.ej. dentro del **case working loop**) pueden acumularse **fugas de memoria**.\n- Recomendación: no usar sub-procesos en pasos repetitivos; usar **wrapper objects**: un objeto que no toca ningún sistema y **envuelve acciones de otros objetos** (p.ej. recopilar datos postales del cliente antes de enviar una carta) para que cualquier proceso lo llame.\n- No todos los objetos interactúan con un sistema: p.ej. un \"rules engine\" que recibe datos y devuelve una decisión.\n\n### Páginas de objeto\n- Cada página publicada es una **capability** con su propio Start; no hay página principal.\n- Por defecto ninguna página es visible desde procesos: hay que **publicarla** (menú contextual de la pestaña). Páginas no publicadas = privadas (útiles para helpers o acciones aún sin probar).\n- **Initialise**: se ejecuta al crear el objeto; si falla, el objeto no se carga. **Clean Up**: al terminar el proceso padre (éxito, error o stop).\n\n### Run Mode del objeto\nBackground, Foreground o Exclusive (Business Object properties). El run mode del proceso es el **más restrictivo** de sus objetos:\n- **Exclusive**: no puede ejecutarse junto a ningún otro proceso.\n- **Foreground**: solo junto a background; solo uno foreground a la vez.\n- **Background**: junto a cualquiera salvo exclusive.\n\n### Pruebas\nProbar objetos en **Control Room** pronto y a menudo, con datos variados; conservar los *test rig* processes.",
+      "key_points_es": [
+        "Objetos sin lógica de negocio; la lógica va en el proceso.",
+        "Regla práctica: un objeto por pantalla + objeto Basic Actions.",
+        "Attach: comprobar primero si ya está adjunto.",
+        "Child process no se conserva en memoria; llamadas repetidas en el loop → posibles fugas: usar wrapper objects.",
+        "Wrapper object: no toca sistemas; envuelve acciones de otros objetos.",
+        "Páginas no publicadas son privadas; publicar desde el menú contextual.",
+        "Run mode del proceso = el más restrictivo de sus objetos.",
+        "Exclusive: nada en paralelo; Foreground: solo con background; Background: con todo menos exclusive.",
+        "Shareable: una sola instancia del modelo/aplicación compartida."
+      ],
+      "sources": [
+        {
+          "title": "Blue Prism Learning - Object Design Guide v1.2 (PDF)",
+          "url": "https://community.blueprism.com/hfgie69872/attachments/hfgie69872/product-support/2135/1/5.Object%20Design%20Guide.pdf"
+        },
+        {
+          "title": "Blue Prism Portal - Solution Design (delivery methodology)",
+          "url": "https://portal.blueprism.com/node/16206"
+        },
+        {
+          "title": "Blue Prism Portal - Build Procedure",
+          "url": "https://portal.blueprism.com/node/16208"
+        },
+        {
+          "title": "Business Object stage (run mode, shared/shareable objects)",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/frmStagePropertiesObjectInfo.htm"
+        },
+        {
+          "title": "Business objects - initialise and clean up",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/helpInitAndCleanup.htm"
+        },
+        {
+          "title": "Object Studio (pages, publishing)",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/helpObjectStudio.htm"
+        },
+        {
+          "title": "Objects",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/helpBusinessObjects.htm"
+        }
+      ]
+    },
+    {
+      "objective": "1.4",
+      "title_es": "Formas alternativas de leer y capturar elementos",
+      "body_md": "### Spy modes (v7)\nSe cambian con **Alt** en la herramienta de identificación y se captura con **Ctrl + clic izquierdo**.\n| Modo | Uso típico |\n|---|---|\n| **Win32** | Apps Windows clásicas (atributos WindowText, ClassName, Ordinal...) |\n| **Accessibility (AA)** | Mayor granularidad (p.ej. botones de toolbar) |\n| **UI Automation (UIA)** | Apps modernas; también UIA Navigator |\n| **Java** | Requiere licencia y puede requerir Java Access Bridge |\n| **HTML** | Heredado (IE) |\n| **Browser (extensión)** | Chrome/Edge |\n| **Chromium** | Chrome/Edge (7.5+) y Electron |\n| **Region** | Surface automation: imágenes, coordenadas, OCR |\n| **Smart Vision / Automatic** | Versiones recientes (Enhanced Application Modeller) |\n\n### Region mode (surface automation)\n- Para apps donde no se pueden identificar elementos (p.ej. **en otra máquina, Citrix**). Las regiones se anclan a un **elemento padre Win32**.\n- **Region**, **List region** (celdas adyacentes del mismo tamaño → Read a **Collection**) e imágenes.\n- **Location Method**: **Image** (contenido estático: etiquetas, iconos, botones) o **Coordinates** (contenido dinámico: texto, checkboxes, combos).\n- **Position**: **Fixed** (posición original + padding), **Relative** (respecto al padre), **Anywhere** (todo el padre; solo con Image).\n- **Colour Tolerance** 0–255, **Grayscale**, padding en mm.\n- Si cambia el contenido de un botón: *View overlaid on new screenshot* / Replace Screenshot.\n\n### Lectura de texto en pantalla\n| Acción (Read stage) | Motor | Inputs/claves |\n|---|---|---|\n| **Recognise Text** | Reconocimiento nativo por fuentes | Font, foreground colour, background colour; fuente generada previamente |\n| **Recognise Text (OCR Plus)** | Nativo mejorado | Font y RegEx opcional; detecta colores; distingue O/0 |\n| **Read Text with OCR** | **Tesseract 4.0.0** | Texto, listas y grids; ≥300 dpi → parámetro **Scale** (4–5); **Language** (packs en tessdata); **Page Segmentation Mode** (default **Auto**) |\n\n- Para reconocimiento por fuentes desactivar **Smooth edges of screen fonts** en Windows.\n- Las fuentes se guardan en la **base de datos** (System – Fonts) y se exportan/importan en XML entre entornos.\n- Tesseract es la opción cuando hay texto suavizado o documentos escaneados.\n\n### Read stage\nCada fila: elemento + read action + data item del tipo adecuado (p.ej. leer todo un listado → Collection). Las filas se ejecutan en orden; si una falla, el objeto se detiene con error. Algunas acciones tienen inputs (p.ej. la fuente).\n\n### Introducir texto cuando Write no funciona (Global Send Keys guide)\nOrden recomendado (salvo Citrix): **Write stage → Windows Press Keys → Global Send Keys → Global Send Key Events**.\n- **Global Send Keys**: alto nivel (.NET SendKeys.SendWait). Modificadores `+` Shift, `^` Ctrl, `%` Alt; especiales entre llaves `{ENTER}` o `~`, `{TAB}`, repetición `{LEFT 10}`.\n- **Global Send Key Events**: bajo nivel (keybd_event); **la única que funciona con Citrix**; útil para mantener una tecla pulsada. Sintaxis `<{CTRL}c>{CTRL}` (`<` key down, `>` key up).\n- Requisitos: escritorio desbloqueado (sin screensaver), ventana activada al frente (**Activate Application**), elemento con foco (**Global Mouse Click Centre**), pausas (Pause After Each Step ~0,25–1 s) e Interval entre teclas.\n- Con emuladores mainframe: objeto Win32 para activar la ventana del emulador.\n\n### Wait stage\nCondiciones evaluadas en orden y en bucle hasta cumplir una o agotar el timeout; sin enlace en Time Out → error. Útil para *readiness* (Visible/Enabled) y para detectar resultados (diálogos de error).",
+      "key_points_es": [
+        "Alt cambia el spy mode; Ctrl+clic captura.",
+        "Region mode: anclado a un elemento padre Win32; Image para estático, Coordinates para dinámico.",
+        "Position Anywhere solo con Location Method Image.",
+        "List region → Read a una Collection.",
+        "Recognise Text: font + colores; OCR Plus: font + RegEx opcional.",
+        "Read Text with OCR = Tesseract; 300 dpi, Scale 4-5, Language packs en tessdata.",
+        "Desactivar Smooth edges of screen fonts para reconocimiento por fuentes.",
+        "Orden: Write → Windows Press Keys → Global Send Keys → Global Send Key Events.",
+        "Citrix: solo Global Send Key Events funciona siempre."
+      ],
+      "sources": [
+        {
+          "title": "Spy modes",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/application-model-setup/spy-modes/am-spy-modes-landing.htm"
+        },
+        {
+          "title": "Region mode (surface automation)",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/application-model-setup/spy-modes/region-mode.htm"
+        },
+        {
+          "title": "Optical character recognition (OCR)",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/helpOCR.htm"
+        },
+        {
+          "title": "Fonts",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/helpFonts.htm"
+        },
+        {
+          "title": "Read stage",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/frmStagePropertiesRead.htm"
+        },
+        {
+          "title": "Global Send Keys and Global Send Key Events",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Guides/global-send-keys/global-send-keys.htm"
+        },
+        {
+          "title": "Global Send Keys and Global Send Key Events syntax",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Guides/global-send-keys/global-send-keys-codes.htm"
+        },
+        {
+          "title": "Wait stage",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/frmStagePropertiesWait.htm"
+        },
+        {
+          "title": "Java spy mode",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/application-model-setup/spy-modes/spy-java-overview.htm"
+        },
+        {
+          "title": "Active accessibility attributes",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/attributes-aa.htm"
+        },
+        {
+          "title": "Choosing attributes",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/helpChoosingRequiredAttributes.htm"
+        }
+      ]
+    }
+  ],
+  "flashcards": [
+    {
+      "objective": "1.1",
+      "front": "Match type Range: sintaxis",
+      "back": "X..Y (dos puntos entre límite inferior y superior), inclusivo."
+    },
+    {
+      "objective": "1.1",
+      "front": "Wildcard: * ? #",
+      "back": "* = cero o más caracteres; ? = un carácter; # = un dígito."
+    },
+    {
+      "objective": "1.1",
+      "front": "¿Qué hace el match type Dynamic?",
+      "back": "El valor no se fija en el modeller; se suministra en ejecución desde Read/Write/Navigate/Wait (botón Params / ...)."
+    },
+    {
+      "objective": "1.1",
+      "front": "Literales en Element parameters",
+      "back": "Van entre comillas porque el valor es una expresión de Blue Prism."
+    },
+    {
+      "objective": "1.1",
+      "front": "Match Index",
+      "back": "Detiene la búsqueda en el N-ésimo elemento coincidente; elimina la detección de duplicados."
+    },
+    {
+      "objective": "1.1",
+      "front": "Match Reverse",
+      "back": "Invierte la dirección de búsqueda; solo relevante junto con Match Index."
+    },
+    {
+      "objective": "1.1",
+      "front": "Ancestor Count",
+      "back": "Optimiza la búsqueda solo en AA y Java."
+    },
+    {
+      "objective": "1.1",
+      "front": "Element mask",
+      "back": "Copia la configuración In Use y Match Type a otro elemento, no los valores."
+    },
+    {
+      "objective": "1.1",
+      "front": "Atributos a evitar",
+      "back": "X, Y, Width, Height (resolución/tamaño de ventana) y atributos con valor nulo."
+    },
+    {
+      "objective": "1.1",
+      "front": "UIA Automation Id",
+      "back": "Esperado igual en cualquier instancia de la app independientemente del idioma."
+    },
+    {
+      "objective": "1.2",
+      "front": "Última versión con extensión Firefox",
+      "back": "Blue Prism Enterprise 7.1.2 (no disponible desde 7.2)."
+    },
+    {
+      "objective": "1.2",
+      "front": "CSS selector por id / por clase",
+      "back": "#login_button / .red"
+    },
+    {
+      "objective": "1.2",
+      "front": "Requisito de Insert/Invoke JavaScript",
+      "back": "Lanzar el navegador con --remote-debugging-port (p.ej. 9222) y tener el web driver de la misma versión mayor; desde Chrome 136 también --user-data-dir no por defecto."
+    },
+    {
+      "objective": "1.2",
+      "front": "Tracking ID",
+      "back": "Salida de Launch/Attach (Navigate); entrada en Read, Write, Wait y Detach para limitar la interacción a una instancia."
+    },
+    {
+      "objective": "1.2",
+      "front": "UIA con Chrome/Edge",
+      "back": "Lanzar con --force-renderer-accessibility; consume más CPU y rinde menos que la extensión."
+    },
+    {
+      "objective": "1.2",
+      "front": "Chromium spy mode y varias instancias",
+      "back": "Un objeto por instancia; cada instancia con debug port y user data dir únicos."
+    },
+    {
+      "objective": "1.2",
+      "front": "Target page title (attach)",
+      "back": "Blue Prism añade * al final del título para encontrar la ventana."
+    },
+    {
+      "objective": "1.3",
+      "front": "5 reglas de oro de diseño de objetos",
+      "back": "Multi-objeto; acciones pequeñas; sin lógica de negocio; inputs para escribir; outputs para leer."
+    },
+    {
+      "objective": "1.3",
+      "front": "Wrapper object",
+      "back": "Objeto que no interactúa con sistemas y envuelve acciones de otros objetos para una secuencia común."
+    },
+    {
+      "objective": "1.3",
+      "front": "¿Por qué evitar sub-procesos en el work loop?",
+      "back": "El child process no se conserva en memoria; llamadas repetidas pueden acumular fugas de memoria."
+    },
+    {
+      "objective": "1.3",
+      "front": "Run mode del proceso",
+      "back": "El más restrictivo de los objetos que usa (Exclusive > Foreground > Background)."
+    },
+    {
+      "objective": "1.3",
+      "front": "Foreground",
+      "back": "Solo puede correr junto a procesos background; un solo foreground a la vez."
+    },
+    {
+      "objective": "1.3",
+      "front": "Página no publicada",
+      "back": "Privada: solo utilizable dentro del objeto, no visible desde Action stages de procesos."
+    },
+    {
+      "objective": "1.3",
+      "front": "Shareable object",
+      "back": "Su application model puede compartirse; las llamadas van a una única instancia de modelo y aplicación."
+    },
+    {
+      "objective": "1.4",
+      "front": "Location Method Image vs Coordinates",
+      "back": "Image: contenido estático (iconos, etiquetas). Coordinates: contenido dinámico (texto, checkboxes)."
+    },
+    {
+      "objective": "1.4",
+      "front": "Read Text with OCR",
+      "back": "Acción Read con Tesseract 4.0.0: Scale, Language, Page Segmentation Mode (default Auto)."
+    },
+    {
+      "objective": "1.4",
+      "front": "Recognise Text inputs",
+      "back": "Font, foreground colour y background colour."
+    },
+    {
+      "objective": "1.4",
+      "front": "Orden de métodos de entrada de texto",
+      "back": "Write → Windows Press Keys → Global Send Keys → Global Send Key Events."
+    },
+    {
+      "objective": "1.4",
+      "front": "Ctrl+C con Global Send Key Events",
+      "back": "<{CTRL}c>{CTRL}"
+    },
+    {
+      "objective": "1.4",
+      "front": "Citrix: método de teclado",
+      "back": "Global Send Key Events (la única que funciona con clientes ligeros Citrix)."
+    }
+  ],
+  "questions": [
+    {
+      "id": "OD-001",
+      "objective": "1.1",
+      "type": "single",
+      "difficulty": 1,
+      "basis": "documented-fact",
+      "question": "A window title always follows the pattern \"Invoice Viewer - \" followed by a different invoice number. The developer wants a static attribute value that matches any invoice. Which configuration is correct?",
+      "options": [
+        "Match Type Wildcard with value \"Invoice Viewer - *\"",
+        "Match Type Equal with value \"Invoice Viewer - \"",
+        "Match Type Range with value \"Invoice Viewer - 0..9\"",
+        "Match Type Not Equal with value \"Invoice Viewer\""
+      ],
+      "answer": [
+        0
+      ],
+      "explanation_es": "Correcta: Wildcard con * (cualquier secuencia, incluida ninguna) cubre cualquier número. Equal exige coincidencia exacta; Range es para valores numéricos con sintaxis X..Y; Not Equal coincidiría con casi cualquier ventana distinta de ese texto exacto.",
+      "sources": [
+        {
+          "title": "Application Modeller (BP 7.6)",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/frmIntegrationAssistant.htm"
+        },
+        {
+          "title": "Wildcards and regular expressions (BP 7.3)",
+          "url": "https://documentation.blueprism.com/bp-7-3/en-us/helpWildcardsAndRegex.htm"
+        }
+      ]
+    },
+    {
+      "id": "OD-002",
+      "objective": "1.1",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "A text attribute must match values such as \"Step1\" to \"Step9\" but NOT \"Step10\" or \"StepA\". Which wildcard value achieves this?",
+      "options": [
+        "Step*",
+        "Step#",
+        "Step?",
+        "Step[0-9]*"
+      ],
+      "answer": [
+        1
+      ],
+      "explanation_es": "Correcta: # coincide exactamente con un dígito. \"Step*\" aceptaría Step10 y StepA; \"Step?\" aceptaría StepA (cualquier carácter); \"[0-9]\" es sintaxis de regex, no de wildcard.",
+      "sources": [
+        {
+          "title": "Application Modeller (BP 7.6)",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/frmIntegrationAssistant.htm"
+        },
+        {
+          "title": "Wildcards and regular expressions (BP 7.3)",
+          "url": "https://documentation.blueprism.com/bp-7-3/en-us/helpWildcardsAndRegex.htm"
+        }
+      ]
+    },
+    {
+      "id": "OD-003",
+      "objective": "1.1",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "A numeric attribute must match any value from 100 to 200 inclusive using a single match type. What should the developer enter?",
+      "options": [
+        "Match Type Wildcard with value 1##",
+        "Match Type Range with value 100-200",
+        "Match Type Range with value 100..200",
+        "Match Type Greater than with value 100"
+      ],
+      "answer": [
+        2
+      ],
+      "explanation_es": "Correcta: Range usa la sintaxis X..Y (dos puntos) y es inclusivo. \"100-200\" no es la sintaxis documentada; Wildcard es para atributos de texto (y 1## no limita a 200); Greater than 100 excluye el 100 y no pone límite superior.",
+      "sources": [
+        {
+          "title": "Application Modeller (BP 7.6)",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/frmIntegrationAssistant.htm"
+        }
+      ]
+    },
+    {
+      "id": "OD-004",
+      "objective": "1.1",
+      "type": "single",
+      "difficulty": 1,
+      "basis": "documented-fact",
+      "question": "A developer sets an attribute to Match Type Dynamic in Application Modeller. Where is the value supplied?",
+      "options": [
+        "In the Value column of Application Modeller, which remains editable",
+        "In a Data Item named after the attribute, which Blue Prism binds automatically",
+        "In the Initialise page of the business object",
+        "In the Params (...) button of each Read, Write, Navigate or Wait stage that uses the element"
+      ],
+      "answer": [
+        3
+      ],
+      "explanation_es": "Correcta: Dynamic deshabilita el valor en Application Modeller y se habilita el botón Params/... en los stages Read, Write, Navigate y Wait. No hay enlace automático por nombre de data item ni se configura en Initialise.",
+      "sources": [
+        {
+          "title": "Application Modeller (BP 7.6)",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/frmIntegrationAssistant.htm"
+        },
+        {
+          "title": "Navigate stage",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/frmStagePropertiesNavigate.htm"
+        },
+        {
+          "title": "Element parameters",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/frmElementParams.htm"
+        }
+      ]
+    },
+    {
+      "id": "OD-005",
+      "objective": "1.1",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "In the Element Parameters form of a Write stage, a developer types Customer 123 (without quotes) as the value of a dynamic Window Text attribute and the stage reports an expression error. What is the cause?",
+      "options": [
+        "Literal text in the value must be enclosed in quotes because the value is a Blue Prism expression",
+        "Dynamic attributes only accept data items, not literals",
+        "Write stages cannot use dynamic attributes",
+        "The attribute must first be changed to Wildcard"
+      ],
+      "answer": [
+        0
+      ],
+      "explanation_es": "Correcta: el valor es una expresión Blue Prism, por lo que el texto literal va entre comillas (\"Customer 123\"). Se puede usar un literal o un data item; Write sí admite elementos dinámicos; no hace falta cambiar a Wildcard.",
+      "sources": [
+        {
+          "title": "Element parameters",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/frmElementParams.htm"
+        }
+      ]
+    },
+    {
+      "id": "OD-006",
+      "objective": "1.1",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "A dynamic element is used in 12 different stages, and the same expression is typed into each stage's parameters. According to Blue Prism guidance, what is the better approach?",
+      "options": [
+        "Duplicate the element 12 times with fixed values",
+        "Calculate the expression once in a Calculation stage, store it in a data item and pass that data item to each stage",
+        "Change the attribute to Equal and update it at runtime with a Code stage",
+        "Use a global Environment Variable inside the Application Modeller value field"
+      ],
+      "answer": [
+        1
+      ],
+      "explanation_es": "Correcta: la documentación de Element parameters recomienda poner la expresión en un Calculation y pasar el data item (o agrupar varios en una colección), cuidando cuándo se refresca. Duplicar elementos complica el mantenimiento; el valor de un atributo Equal no se modifica en tiempo de ejecución con Code stages; un atributo no dinámico no admite expresiones.",
+      "sources": [
+        {
+          "title": "Element parameters",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/frmElementParams.htm"
+        }
+      ]
+    },
+    {
+      "id": "OD-007",
+      "objective": "1.1",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "A Read stage row uses an element that has no dynamic attributes. What is the state of its Params button?",
+      "options": [
+        "Enabled, but values are ignored",
+        "Enabled and mandatory",
+        "Disabled",
+        "Hidden until the object is run in debug mode"
+      ],
+      "answer": [
+        2
+      ],
+      "explanation_es": "Correcta: según la documentación del Read stage, si el elemento no es dinámico el botón Params está deshabilitado. Solo se habilita cuando algún atributo tiene match type Dynamic.",
+      "sources": [
+        {
+          "title": "Read stage",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/frmStagePropertiesRead.htm"
+        },
+        {
+          "title": "Navigate stage",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/frmStagePropertiesNavigate.htm"
+        }
+      ]
+    },
+    {
+      "id": "OD-008",
+      "objective": "1.1",
+      "type": "single",
+      "difficulty": 3,
+      "basis": "documented-fact",
+      "question": "An element is spied in UI Automation mode and Match Index is set to 1. What is the documented behaviour at runtime?",
+      "options": [
+        "Blue Prism searches the whole tree, then returns the first match or throws a duplicate-match exception",
+        "Match Index is ignored in UI Automation mode",
+        "Blue Prism returns the last matching element",
+        "Blue Prism returns the first element that matches the selected attributes and does not search for duplicates"
+      ],
+      "answer": [
+        3
+      ],
+      "explanation_es": "Correcta: en UIA, Match Index = 1 devuelve el primer elemento que coincide sin buscar duplicados (más rápido, solo si el elemento es único). Omitirlo o usar otro valor hace que se busque en todo el objeto y luego se devuelva el N-ésimo o una excepción por duplicados. El último se obtendría con Match Reverse; no se ignora en UIA.",
+      "sources": [
+        {
+          "title": "Match optimization",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/helpMatchOptimisation.htm"
+        }
+      ]
+    },
+    {
+      "id": "OD-009",
+      "objective": "1.1",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "A developer ticks Match Reverse on an element but does not use Match Index. What effect does Match Reverse have?",
+      "options": [
+        "No meaningful effect, because Match Reverse is only relevant in combination with Match Index",
+        "It searches from the bottom of the screen upward",
+        "It returns the last element found in the tree",
+        "It reverses the order of attribute evaluation"
+      ],
+      "answer": [
+        0
+      ],
+      "explanation_es": "Correcta: Match Reverse solo cambia la dirección de búsqueda y únicamente es relevante junto con Match Index. Sin Match Index no devuelve \"el último\"; no tiene que ver con la pantalla ni con el orden de evaluación de atributos.",
+      "sources": [
+        {
+          "title": "Match optimization",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/helpMatchOptimisation.htm"
+        }
+      ]
+    },
+    {
+      "id": "OD-010",
+      "objective": "1.1",
+      "type": "multi",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "Which attributes does Blue Prism guidance recommend avoiding or treating with caution when building a reliable Win32 element match? Choose two.",
+      "options": [
+        "Ordinal in applications with a multiple document interface (MDI) or multi-threaded UI",
+        "ClassName, because it always changes between sessions",
+        "Visible, because it can never be used in Wait stages",
+        "Enabled, because it is not available in Win32 mode",
+        "X, Y, Width and Height, because they vary with screen resolution and window size"
+      ],
+      "answer": [
+        0,
+        4
+      ],
+      "explanation_es": "Correctas: X/Y/Width/Height dependen de resolución y tamaño de ventana, y Ordinal puede variar en apps MDI o multihilo. ClassName suele ser estable (solo puede cambiar si la app sustituye el control); Visible y Enabled son precisamente útiles en Wait stages y Enabled existe en Win32.",
+      "sources": [
+        {
+          "title": "Choosing attributes",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/helpChoosingRequiredAttributes.htm"
+        }
+      ]
+    },
+    {
+      "id": "OD-011",
+      "objective": "1.1",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "A developer copies the Element Mask of element A and pastes it onto element B. What is transferred to element B?",
+      "options": [
+        "All attribute values of element A",
+        "Only the Match Index value",
+        "The In Use and Match Type settings, but not the attribute values",
+        "The parent/child grouping of element A"
+      ],
+      "answer": [
+        2
+      ],
+      "explanation_es": "Correcta: Paste Element Mask aplica los mismos atributos habilitados (In Use) y los match types, pero no los valores. No copia valores, ni solo Match Index, ni la estructura del árbol.",
+      "sources": [
+        {
+          "title": "Application Modeller (BP 7.6)",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/frmIntegrationAssistant.htm"
+        }
+      ]
+    },
+    {
+      "id": "OD-012",
+      "objective": "1.1",
+      "type": "single",
+      "difficulty": 1,
+      "basis": "documented-fact",
+      "question": "A developer reorganises the Application Modeller tree, moving several elements under new parent elements created with Add Child Element. What is the impact on how Blue Prism identifies those elements at runtime?",
+      "options": [
+        "The object must be re-spied because identification paths change",
+        "Child elements are searched only inside the parent element's bounds",
+        "Child elements inherit the parent's attributes",
+        "None; the grouping is only for the developer's own organisation"
+      ],
+      "answer": [
+        3
+      ],
+      "explanation_es": "Correcta: la documentación indica que las agrupaciones no interesan a Blue Prism y no afectan al comportamiento del objeto; solo representan el mapa mental del desarrollador. No restringen la búsqueda, no heredan atributos y no obligan a re-espiar.",
+      "sources": [
+        {
+          "title": "Application Modeller (BP 7.6)",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/frmIntegrationAssistant.htm"
+        }
+      ]
+    },
+    {
+      "id": "OD-013",
+      "objective": "1.1",
+      "type": "multi",
+      "difficulty": 3,
+      "basis": "documented-fact",
+      "question": "A web element spied in a single page application is matched with Web Path/XPath, Web Page Address and Web Element Type, plus two attributes with empty values. The element is intermittently not found. Which tuning steps are recommended by the Blue Prism attribute tuning guide? Choose two.",
+      "options": [
+        "Tick every available attribute so that the match is as strict as possible",
+        "Convert the element to Region mode",
+        "Untick the attributes whose values are null",
+        "Avoid relying on the static Web Path/XPath as an anchor because it changes on dynamic sites",
+        "Add Web X and Web Y to make the match more specific"
+      ],
+      "answer": [
+        2,
+        3
+      ],
+      "explanation_es": "Correctas: la guía indica desmarcar atributos con valor nulo y que en webs dinámicas Web Path/XPath cambia y no puede ser ancla estática. Añadir coordenadas o marcar todos los atributos empeora estabilidad y rendimiento (la lista debe ser lo más corta posible); Region mode no es la solución para un elemento web identificable.",
+      "sources": [
+        {
+          "title": "Application Modeller - An example for tuning attributes",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Guides/attribute-tuning/attribute-tuning-example.htm"
+        }
+      ]
+    },
+    {
+      "id": "OD-014",
+      "objective": "1.1",
+      "type": "single",
+      "difficulty": 3,
+      "basis": "documented-fact",
+      "question": "After tuning an H1 banner element to three attributes plus Match Index, highlighting takes about one second. The developer then unticks Web Element Type and highlighting now takes around 30 seconds. What does this illustrate?",
+      "options": [
+        "Match Index is not compatible with web elements",
+        "Attribute selection directly affects identification performance, so each element must be tuned iteratively",
+        "The Blue Prism server needs more CPU",
+        "Web Element Type must always be the only attribute used"
+      ],
+      "answer": [
+        1
+      ],
+      "explanation_es": "Correcta: el ejemplo de la guía muestra que un ajuste pobre de atributos puede marcar la diferencia de rendimiento y que ningún aumento de CPU/memoria lo compensa. Match Index sí se usa con web; no se trata de usar un único atributo.",
+      "sources": [
+        {
+          "title": "Attribute tuning - An iterative process",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Guides/attribute-tuning/attribute-tuning-iterative-process.htm"
+        }
+      ]
+    },
+    {
+      "id": "OD-015",
+      "objective": "1.1",
+      "type": "multi",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "Which statements about UI Automation attributes are documented by Blue Prism? Choose two.",
+      "options": [
+        "UIA Localized Control Type is language independent",
+        "UIA Class Name can change after an operating system update, so a process should not rely on it without understanding its behaviour",
+        "UIA X and UIA Y are relative to the parent window",
+        "UIA Name always contains the Automation Id",
+        "UIA Automation Id, when available, is expected to be the same in any instance of the application regardless of the local language"
+      ],
+      "answer": [
+        1,
+        4
+      ],
+      "explanation_es": "Correctas: Automation Id es independiente del idioma y UIA Class Name puede cambiar con actualizaciones del SO. Localized Control Type está en el idioma local (el independiente es UIA Control Type); UIA X/Y son relativos al origen de la pantalla; UIA Name no contiene el Automation Id.",
+      "sources": [
+        {
+          "title": "UI automation attributes",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/attributes-uia.html"
+        },
+        {
+          "title": "Choosing attributes",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/helpChoosingRequiredAttributes.htm"
+        }
+      ]
+    },
+    {
+      "id": "OD-016",
+      "objective": "1.2",
+      "type": "single",
+      "difficulty": 1,
+      "basis": "documented-fact",
+      "question": "A team on Blue Prism Enterprise 7.3 needs to automate a web application that currently runs in Mozilla Firefox. What is the supported situation?",
+      "options": [
+        "Install the Blue Prism Firefox extension from the 7.3 installer",
+        "Firefox is supported only through Chromium spy mode",
+        "Firefox is supported only through HTML mode",
+        "The Firefox extension is not available from version 7.2; the last version that includes it is 7.1.2, so they should use Chrome or Edge"
+      ],
+      "answer": [
+        3
+      ],
+      "explanation_es": "Correcta: desde 7.2 la extensión de Firefox no se instala; la última versión que la incluye es 7.1.2. HTML mode es el modo heredado (IE) y Chromium spy mode es para navegadores basados en Chromium (Chrome/Edge) y Electron, no Firefox.",
+      "sources": [
+        {
+          "title": "Chrome and Edge integration",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Guides/chrome-firefox/chrome-firefox.htm"
+        },
+        {
+          "title": "Automate Chrome and Edge with the Application Modeller",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Guides/chrome-firefox/application-modeller-chrome-firefox.htm"
+        }
+      ]
+    },
+    {
+      "id": "OD-017",
+      "objective": "1.2",
+      "type": "single",
+      "difficulty": 1,
+      "basis": "documented-fact",
+      "question": "An element has the HTML id \"login_button\". Which value of the Web CSS Selector attribute selects it?",
+      "options": [
+        "#login_button",
+        ".login_button",
+        "//login_button",
+        "login_button()"
+      ],
+      "answer": [
+        0
+      ],
+      "explanation_es": "Correcta: en CSS, # seguido del id selecciona por id. El punto (.) selecciona por clase; // es sintaxis XPath; la última no es un selector válido.",
+      "sources": [
+        {
+          "title": "Web page attributes",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/attributes-webpage.htm"
+        }
+      ]
+    },
+    {
+      "id": "OD-018",
+      "objective": "1.2",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "A button can be uniquely identified just by its id attribute. According to Blue Prism documentation, which approach is preferred?",
+      "options": [
+        "Use the Web CSS Selector attribute with #id",
+        "Use the Web ID attribute",
+        "Use Web Path/XPath with Match Index",
+        "Use Web X and Web Y"
+      ],
+      "answer": [
+        1
+      ],
+      "explanation_es": "Correcta: para selectores básicos que solo usan id, clase o tipo de elemento, la documentación prefiere los atributos Web ID, Web Class o Web Element Type. El CSS selector es una alternativa para casos más complejos; XPath y coordenadas son menos estables.",
+      "sources": [
+        {
+          "title": "Web page attributes",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/attributes-webpage.htm"
+        }
+      ]
+    },
+    {
+      "id": "OD-019",
+      "objective": "1.2",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "On a modern single page application, the Web Path/XPath of two menu buttons differs only in LI[5] versus LI[6]. The process must click either button depending on the case. What does the Blue Prism attribute tuning guide suggest?",
+      "options": [
+        "Spy two separate elements, each with a fixed XPath",
+        "Use Global Send Keys to tab to the buttons",
+        "Use one element with a dynamic attribute and supply the varying part at runtime",
+        "Switch to Region mode and use coordinates"
+      ],
+      "answer": [
+        2
+      ],
+      "explanation_es": "Correcta: la guía indica que, cuando la única diferencia es un valor (LI[5] vs LI[6]), puede ser preferible un atributo dinámico a crear un elemento por botón. Dos elementos fijos duplican mantenimiento; Send Keys y Region son alternativas menos robustas cuando el elemento es identificable.",
+      "sources": [
+        {
+          "title": "Getting to know the target web site",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Guides/attribute-tuning/attribute-tuning-target-web-site.htm"
+        }
+      ]
+    },
+    {
+      "id": "OD-020",
+      "objective": "1.2",
+      "type": "multi",
+      "difficulty": 3,
+      "basis": "documented-fact",
+      "question": "A developer on Blue Prism Enterprise 7.4 or later uses Match Type Wildcard on a Web Path/XPath attribute. Which statements are correct? Choose two.",
+      "options": [
+        "The ? single-character wildcard is supported",
+        "The # digit wildcard is supported",
+        "Individual character wildcards (? and #) are not supported with XPath",
+        "Wildcards cannot be used at all on XPath attributes",
+        "The * wildcard is supported"
+      ],
+      "answer": [
+        2,
+        4
+      ],
+      "explanation_es": "Correctas: la documentación de atributos web (7.4+) indica que ? y # no están soportados con Wildcard en XPath, mientras que * sí (con Equal y Wildcard). Por eso las opciones de ? y # son falsas, y también lo es \"no se pueden usar comodines\".",
+      "sources": [
+        {
+          "title": "Web page attributes",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/attributes-webpage.htm"
+        }
+      ]
+    },
+    {
+      "id": "OD-021",
+      "objective": "1.2",
+      "type": "multi",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "A process on Blue Prism Enterprise 7.2 or later uses the Invoke JavaScript action against Chrome. Which configuration items are required? Choose two.",
+      "options": [
+        "Launching the browser with the --remote-debugging-port parameter",
+        "A Chrome web driver whose major version matches the browser's major version (or Selenium Manager)",
+        "The Blue Prism Browser Automation Agent installed separately",
+        "Launching the browser with --force-renderer-accessibility",
+        "Setting Application Manager mode to External 64-bit"
+      ],
+      "answer": [
+        0,
+        1
+      ],
+      "explanation_es": "Correctas: Insert/Invoke JavaScript requieren --remote-debugging-port y el web driver adecuado (misma versión mayor). Desde 7.2 la funcionalidad está incluida y no hace falta el Browser Automation Agent; --force-renderer-accessibility es para UIA; la extensión solo es compatible con Application Manager Embedded.",
+      "sources": [
+        {
+          "title": "Chrome and Edge integration",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Guides/chrome-firefox/chrome-firefox.htm"
+        },
+        {
+          "title": "Automate Chrome and Edge with the Application Modeller",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Guides/chrome-firefox/application-modeller-chrome-firefox.htm"
+        }
+      ]
+    },
+    {
+      "id": "OD-022",
+      "objective": "1.2",
+      "type": "single",
+      "difficulty": 3,
+      "basis": "documented-fact",
+      "question": "After Chrome updates to version 136, Insert JavaScript stops working although the browser is launched with --remote-debugging-port=9222. What else must be added to the launch parameters?",
+      "options": [
+        "--force-renderer-accessibility",
+        "A non-default --user-data-dir",
+        "--disable-extensions",
+        "--incognito"
+      ],
+      "answer": [
+        1
+      ],
+      "explanation_es": "Correcta: desde Chrome 136 el JavaScript Invoker no puede usar el directorio de datos por defecto, así que hay que añadir --user-data-dir con un directorio no predeterminado (entre comillas si tiene espacios). Las demás opciones no son el requisito documentado (y desactivar extensiones rompería la extensión de Blue Prism).",
+      "sources": [
+        {
+          "title": "Chrome and Edge integration",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Guides/chrome-firefox/chrome-firefox.htm"
+        }
+      ]
+    },
+    {
+      "id": "OD-023",
+      "objective": "1.2",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "Two instances of Chrome are open on the same URL from one Blue Prism instance, and duplicated controls cause identification errors. What does Blue Prism provide for this scenario?",
+      "options": [
+        "The Only interact with elements on the active browser tab option turned off",
+        "Match Reverse on every element",
+        "A Tracking ID returned by the Launch action and supplied to Read, Write, Wait and Detach stages",
+        "A separate Blue Prism database per browser"
+      ],
+      "answer": [
+        2
+      ],
+      "explanation_es": "Correcta: el Tracking ID (salida de Launch en Navigate, guardado en un data item Text) limita Read, Write, Wait y Detach a esa instancia; su caso principal es justo varias instancias en la misma URL. Match Reverse no distingue instancias; desactivar la opción de pestaña activa puede dar resultados inesperados; no hace falta otra base de datos.",
+      "sources": [
+        {
+          "title": "Automate Chrome and Edge with the Application Modeller",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Guides/chrome-firefox/application-modeller-chrome-firefox.htm"
+        }
+      ]
+    },
+    {
+      "id": "OD-024",
+      "objective": "1.2",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "A developer attaches to a running Chrome window and enters \"Orders Portal\" in the Target page title field of the Application Modeller wizard. The real window title is \"Orders Portal - Google Chrome\". What happens?",
+      "options": [
+        "Attach fails because the title is not exact",
+        "The title is ignored and the first Chrome window is used",
+        "Blue Prism converts the value into a regular expression",
+        "Blue Prism adds a * wildcard to the end of the entered text so the window can be identified"
+      ],
+      "answer": [
+        3
+      ],
+      "explanation_es": "Correcta: la documentación indica que Blue Prism añade un * al final del texto del Target page title porque el título visible suele llevar texto añadido. No falla, no lo convierte en regex y no ignora el título.",
+      "sources": [
+        {
+          "title": "Automate Chrome and Edge with the Application Modeller",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Guides/chrome-firefox/application-modeller-chrome-firefox.htm"
+        }
+      ]
+    },
+    {
+      "id": "OD-025",
+      "objective": "1.2",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "In a slow virtual environment, the browser opens and navigates to the start URL before the Blue Prism extension is ready, and the first actions fail. Which Application Modeller wizard option addresses this?",
+      "options": [
+        "Wait for extension to load (start the browser and wait for the Blue Prism extension before navigating)",
+        "Exclude HTC components",
+        "Only interact with elements on the active browser tab",
+        "Use embedded Application Manager"
+      ],
+      "answer": [
+        0
+      ],
+      "explanation_es": "Correcta: la opción \"Wait for extension to load\" espera a que cargue la extensión antes de navegar a la URL, pensada para entornos lentos. Exclude HTC components y la pestaña activa son opciones de rendimiento/consistencia; el modo Embedded ya es obligatorio para la extensión.",
+      "sources": [
+        {
+          "title": "Automate Chrome and Edge with the Application Modeller",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Guides/chrome-firefox/application-modeller-chrome-firefox.htm"
+        }
+      ]
+    },
+    {
+      "id": "OD-026",
+      "objective": "1.2",
+      "type": "single",
+      "difficulty": 3,
+      "basis": "documented-fact",
+      "question": "A company cannot deploy browser extensions and wants to automate two Edge instances simultaneously using Chromium spy mode (Blue Prism Enterprise 7.5 or later). Which design is required?",
+      "options": [
+        "One object that launches both instances on the same debug port",
+        "Two separate objects, each launching and attaching to its own instance with a unique debug port and a unique non-default user data directory",
+        "One object with a Tracking ID per instance",
+        "Chromium spy mode cannot automate Edge"
+      ],
+      "answer": [
+        1
+      ],
+      "explanation_es": "Correcta: Chromium spy mode se adjunta a una instancia concreta, así que hacen falta objetos distintos por instancia, y cada instancia necesita su propio puerto y perfil no predeterminado (Chromium solo permite un puerto de depuración por instancia). El Tracking ID es un mecanismo de la extensión; desde 7.5 Chromium mode sí soporta Edge y Chrome.",
+      "sources": [
+        {
+          "title": "Chromium spy mode",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/application-model-setup/spy-modes/spy-chromium-overview.htm"
+        },
+        {
+          "title": "Blue Prism Enterprise 7.5 release notes",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/release-notes/rn-7-5.htm"
+        }
+      ]
+    },
+    {
+      "id": "OD-027",
+      "objective": "1.2",
+      "type": "multi",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "Which statements about using UI Automation (UIA) to automate Chrome or Edge are documented? Choose two.",
+      "options": [
+        "UIA in browsers has negligible CPU overhead",
+        "The browser should be launched with --force-renderer-accessibility to enable UIA immediately",
+        "UIA is typically more performant than the Blue Prism browser extensions",
+        "Without the flag, the first UIA access attempt can fail while the accessibility bridge is enabled, but subsequent attempts succeed",
+        "UIA requires --remote-debugging-port"
+      ],
+      "answer": [
+        1,
+        3
+      ],
+      "explanation_es": "Correctas: se lanza con --force-renderer-accessibility y, sin él, el primer intento falla mientras se activa el puente y los siguientes funcionan. UIA suele rendir peor que las extensiones o Chromium mode, consume mucha CPU, y --remote-debugging-port es para JavaScript/Chromium mode.",
+      "sources": [
+        {
+          "title": "Automate Chrome and Edge with Chromium spy mode or UIA",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Guides/chrome-firefox/chrome-firefox-uia.htm"
+        }
+      ]
+    },
+    {
+      "id": "OD-028",
+      "objective": "1.2",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "Group Policy in a bank blocks all browser native messaging, and the Blue Prism extension cannot communicate with Blue Prism. What is the documented fix?",
+      "options": [
+        "Enable Developer mode in the browser permanently",
+        "Run the runtime resource as administrator",
+        "Install the Firefox extension instead",
+        "Add com.blueprism.messaging to the native messaging allow list"
+      ],
+      "answer": [
+        3
+      ],
+      "explanation_es": "Correcta: la extensión se comunica mediante un native messaging host; si una GPO lo bloquea hay que añadir com.blueprism.messaging a la allowlist. Dejar Developer mode activo es un riesgo de seguridad; Firefox no está disponible desde 7.2; ejecutar con privilegios elevados no soluciona el bloqueo (y puede afectar la interacción).",
+      "sources": [
+        {
+          "title": "Chrome and Edge integration",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Guides/chrome-firefox/chrome-firefox.htm"
+        }
+      ]
+    },
+    {
+      "id": "OD-029",
+      "objective": "1.2",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "A developer wants to trigger a native \"click\" MouseEvent with custom arguments on a web element instead of a standard Click. Which Navigate action and inputs are used?",
+      "options": [
+        "Invoke JavaScript Event with Event Class, Event Type and Event Arguments (JSON)",
+        "Global Mouse Click with X and Y",
+        "Insert JavaScript with a Window Title",
+        "Press with Keys"
+      ],
+      "answer": [
+        0
+      ],
+      "explanation_es": "Correcta: Invoke JavaScript Event permite disparar eventos (MouseEvents, KeyboardEvents, personalizados) con Event Class, Event Type (p.ej. \"click\") y Event Arguments en JSON con comillas escapadas. Las otras acciones no disparan eventos DOM nativos con argumentos.",
+      "sources": [
+        {
+          "title": "Navigate stage",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/frmStagePropertiesNavigate.htm"
+        }
+      ]
+    },
+    {
+      "id": "OD-030",
+      "objective": "1.2",
+      "type": "single",
+      "difficulty": 1,
+      "basis": "documented-fact",
+      "question": "A Web Page Address attribute is ticked with Match Type Equal and a full URL that contains a session identifier. What risk does the attribute tuning guide highlight?",
+      "options": [
+        "The element will be found on every page of the site",
+        "The element will only be found on that exact URL, limiting reuse and breaking when the URL changes",
+        "Web Page Address cannot be used with Equal",
+        "The element will be read-only"
+      ],
+      "answer": [
+        1
+      ],
+      "explanation_es": "Correcta: la guía advierte que un Web Page Address estático solo funciona con esa URL exacta, limita la reutilización y falla si el enlace cambia; además los identificadores de sesión en URL son un obstáculo típico. Las demás afirmaciones no están documentadas.",
+      "sources": [
+        {
+          "title": "Application Modeller - An example for tuning attributes",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Guides/attribute-tuning/attribute-tuning-example.htm"
+        },
+        {
+          "title": "Getting to know the target web site",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Guides/attribute-tuning/attribute-tuning-target-web-site.htm"
+        }
+      ]
+    },
+    {
+      "id": "OD-031",
+      "objective": "1.3",
+      "type": "single",
+      "difficulty": 1,
+      "basis": "best-practice",
+      "question": "A developer must automate five screens of an ERP system that will be used by several production processes. According to the Blue Prism Object Design Guide, which design is recommended?",
+      "options": [
+        "A single ERP object containing all actions",
+        "One object per process that uses the ERP",
+        "A multi-object design, typically one object per screen plus a Basic Actions object",
+        "One object per action"
+      ],
+      "answer": [
+        2
+      ],
+      "explanation_es": "Correcta: la guía recomienda diseño multi-objeto, con la regla práctica de un objeto por pantalla y un objeto \"Basic Actions\" (launch, login, close...). Un objeto único solo es apropiado para PoC de un desarrollador o utility objects; un objeto por proceso viola la independencia del objeto; uno por acción no es la recomendación.",
+      "sources": [
+        {
+          "title": "Blue Prism Learning - Object Design Guide v1.2 (PDF)",
+          "url": "https://community.blueprism.com/hfgie69872/attachments/hfgie69872/product-support/2135/1/5.Object%20Design%20Guide.pdf"
+        }
+      ]
+    },
+    {
+      "id": "OD-032",
+      "objective": "1.3",
+      "type": "multi",
+      "difficulty": 2,
+      "basis": "best-practice",
+      "question": "Which are disadvantages of a single \"mega\" object for an entire application, according to Blue Prism guidance? Choose three.",
+      "options": [
+        "The object cannot be called from Control Room",
+        "Only one developer can work on the object at a time",
+        "Any process using it loads all its actions into memory, including unused ones",
+        "Any change to the object is effectively a change to every process that calls it",
+        "Actions cannot have input parameters"
+      ],
+      "answer": [
+        1,
+        2,
+        3
+      ],
+      "explanation_es": "Correctas: un solo desarrollador a la vez, carga en memoria de todas las acciones y cualquier cambio impacta a todos los procesos (más regresión). Las acciones de cualquier objeto pueden tener inputs, y los objetos no se lanzan directamente desde Control Room sino mediante procesos; no son desventajas específicas.",
+      "sources": [
+        {
+          "title": "Blue Prism Learning - Object Design Guide v1.2 (PDF)",
+          "url": "https://community.blueprism.com/hfgie69872/attachments/hfgie69872/product-support/2135/1/5.Object%20Design%20Guide.pdf"
+        },
+        {
+          "title": "Blue Prism Portal - Solution Design (delivery methodology)",
+          "url": "https://portal.blueprism.com/node/16206"
+        }
+      ]
+    },
+    {
+      "id": "OD-033",
+      "objective": "1.3",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "best-practice",
+      "question": "A \"Get Account Details\" action needs to flag accounts with a balance over 10,000 as \"High Value\" for one specific process. Where should that rule be implemented?",
+      "options": [
+        "In the process layer, after the object returns the balance as an output",
+        "Inside the object action, as a Decision after reading the balance",
+        "In the Initialise page of the object",
+        "In a Wait stage condition"
+      ],
+      "answer": [
+        0
+      ],
+      "explanation_es": "Correcta: según la Object Design Guide, las acciones de lectura devuelven los datos y el proceso aplica la lógica de negocio; los objetos no deben contener reglas de negocio específicas del proceso. Initialise y Wait no son lugares para reglas de negocio.",
+      "sources": [
+        {
+          "title": "Blue Prism Learning - Object Design Guide v1.2 (PDF)",
+          "url": "https://community.blueprism.com/hfgie69872/attachments/hfgie69872/product-support/2135/1/5.Object%20Design%20Guide.pdf"
+        },
+        {
+          "title": "Blue Prism Portal - Build Procedure",
+          "url": "https://portal.blueprism.com/node/16208"
+        }
+      ]
+    },
+    {
+      "id": "OD-034",
+      "objective": "1.3",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "best-practice",
+      "question": "Several objects automate different screens of the same application, and each needs an Attach action. What is the recommended design of that Attach action?",
+      "options": [
+        "Always call the Attach navigate action; ignore the error if already attached",
+        "First check whether the object is already attached, and attach only if it is not; other actions can call the Attach page as their first step",
+        "Launch the application again in every action",
+        "Attach only in the Clean Up page"
+      ],
+      "answer": [
+        1
+      ],
+      "explanation_es": "Correcta: adjuntar cuando ya está adjunto produce un error, por lo que la buena práctica es comprobar primero el estado y adjuntar solo si hace falta; las demás acciones pueden llamar a Attach al inicio. Relanzar en cada acción o adjuntar en Clean Up no tiene sentido.",
+      "sources": [
+        {
+          "title": "Blue Prism Learning - Object Design Guide v1.2 (PDF)",
+          "url": "https://community.blueprism.com/hfgie69872/attachments/hfgie69872/product-support/2135/1/5.Object%20Design%20Guide.pdf"
+        }
+      ]
+    },
+    {
+      "id": "OD-035",
+      "objective": "1.3",
+      "type": "single",
+      "difficulty": 3,
+      "basis": "best-practice",
+      "question": "A process calls a child process inside its case working loop to perform a common five-step sequence for every work queue item. Over long runs, memory usage on the runtime resource keeps growing. What does Blue Prism solution design guidance recommend?",
+      "options": [
+        "Increase the frequency of Clean Up page calls",
+        "Move the sequence into a Code stage that calls the garbage collector",
+        "Replace the child process with a wrapper object that wraps the other objects' actions",
+        "Set the child process run mode to Background"
+      ],
+      "answer": [
+        2
+      ],
+      "explanation_es": "Correcta: la guía de Solution Design explica que un child process no se conserva en memoria por el padre, y que llamarlo repetidamente (p.ej. en el working loop) puede acumular fugas; recomienda usar objetos que envuelvan acciones de otros objetos (wrapper objects). Clean Up solo se ejecuta al terminar el proceso padre; las otras opciones no son la recomendación.",
+      "sources": [
+        {
+          "title": "Blue Prism Portal - Solution Design (delivery methodology)",
+          "url": "https://portal.blueprism.com/node/16206"
+        }
+      ]
+    },
+    {
+      "id": "OD-036",
+      "objective": "1.3",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "best-practice",
+      "question": "Which description best matches a \"wrapper object\" in Blue Prism solution design?",
+      "options": [
+        "An object that launches the target application and owns the shared application model",
+        "A process that wraps several sub-processes",
+        "An external business object that wraps a COM component",
+        "An object that does not interface with any system itself but groups actions of other objects into one reusable sequence"
+      ],
+      "answer": [
+        3
+      ],
+      "explanation_es": "Correcta: el wrapper object no toca sistemas directamente y agrupa acciones de otros objetos (p.ej. obtener datos postales del cliente antes de enviar una carta) para que cualquier proceso lo llame. El objeto dueño del modelo compartido es el \"shareable\"; el wrapper COM es un external business object (legado); un proceso no es un objeto.",
+      "sources": [
+        {
+          "title": "Blue Prism Portal - Solution Design (delivery methodology)",
+          "url": "https://portal.blueprism.com/node/16206"
+        }
+      ]
+    },
+    {
+      "id": "OD-037",
+      "objective": "1.3",
+      "type": "single",
+      "difficulty": 1,
+      "basis": "documented-fact",
+      "question": "A developer builds a helper page inside an object that should be called only by other pages of the same object, never from processes. How should it be configured?",
+      "options": [
+        "Leave the page unpublished",
+        "Publish the page and name it with a \"Private\" prefix",
+        "Put it in the Initialise page",
+        "Set the object run mode to Exclusive"
+      ],
+      "answer": [
+        0
+      ],
+      "explanation_es": "Correcta: por defecto ninguna página es visible desde los procesos; solo lo son si se publican. Dejarla sin publicar la hace \"privada\". Un prefijo no oculta una página publicada; Initialise se ejecuta automáticamente al crear el objeto; el run mode no controla visibilidad.",
+      "sources": [
+        {
+          "title": "Object Studio (pages, publishing)",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/helpObjectStudio.htm"
+        }
+      ]
+    },
+    {
+      "id": "OD-038",
+      "objective": "1.3",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "A process uses three objects with run modes Background, Foreground and Background. What is the effective run mode of the process?",
+      "options": [
+        "Background",
+        "Foreground",
+        "Exclusive",
+        "It depends on the order in which the objects are called"
+      ],
+      "answer": [
+        1
+      ],
+      "explanation_es": "Correcta: el run mode del proceso lo determina el más restrictivo de los objetos que usa; aquí Foreground. No es Exclusive porque ningún objeto lo es, ni depende del orden.",
+      "sources": [
+        {
+          "title": "Business Object stage (run mode, shared/shareable objects)",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/frmStagePropertiesObjectInfo.htm"
+        }
+      ]
+    },
+    {
+      "id": "OD-039",
+      "objective": "1.3",
+      "type": "multi",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "Which statements about business object run modes are documented? Choose two.",
+      "options": [
+        "A background process can run with any other process except exclusive processes",
+        "A background process cannot run alongside foreground processes",
+        "Run mode only affects processes started from the scheduler",
+        "An exclusive process cannot run alongside any other process",
+        "A foreground process can run alongside other foreground processes"
+      ],
+      "answer": [
+        0,
+        3
+      ],
+      "explanation_es": "Correctas: Exclusive no se ejecuta junto a ningún otro y Background puede correr con cualquiera salvo exclusive. Foreground solo puede correr junto a background (un único foreground a la vez); background sí puede ir con foreground; el run mode no depende del scheduler.",
+      "sources": [
+        {
+          "title": "Business Object stage (run mode, shared/shareable objects)",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/frmStagePropertiesObjectInfo.htm"
+        }
+      ]
+    },
+    {
+      "id": "OD-040",
+      "objective": "1.3",
+      "type": "single",
+      "difficulty": 3,
+      "basis": "documented-fact",
+      "question": "Object A, Object B and the main process all call actions of a shareable object C. Object A performs the Log In. What happens when Object B then uses object C?",
+      "options": [
+        "Object B gets a new instance of C and must log in again",
+        "Object C is reinitialised and the application restarts",
+        "Object B cannot call a shareable object",
+        "Object B interacts with the same single instance of C, so the login performed via Object A is available"
+      ],
+      "answer": [
+        3
+      ],
+      "explanation_es": "Correcta: con objetos shareable/shared las llamadas se dirigen a una única instancia del modelo y de la aplicación, por lo que el login de A sirve a B. Con objetos no compartidos cada uso crearía una instancia nueva. Para instancias separadas de un modelo compartido se usan sub-procesos.",
+      "sources": [
+        {
+          "title": "Business Object stage (run mode, shared/shareable objects)",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/frmStagePropertiesObjectInfo.htm"
+        }
+      ]
+    },
+    {
+      "id": "OD-041",
+      "objective": "1.3",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "With a shared application model, a solution needs two separate instances of the same target application at the same time. According to the documentation, how can this be achieved?",
+      "options": [
+        "Through the use of sub-processes, each of which gets its own instance of the shared/shareable object",
+        "By setting Match Index on the main window",
+        "By marking the object as Exclusive",
+        "It is impossible with any configuration"
+      ],
+      "answer": [
+        0
+      ],
+      "explanation_es": "Correcta: la documentación indica que, con un modelo compartido, lanzar otra instancia de la aplicación solo se consigue mediante sub-procesos, ya que cada sub-proceso obtiene su propia instancia. Match Index y Exclusive no crean instancias.",
+      "sources": [
+        {
+          "title": "Business Object stage (run mode, shared/shareable objects)",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/frmStagePropertiesObjectInfo.htm"
+        }
+      ]
+    },
+    {
+      "id": "OD-042",
+      "objective": "1.3",
+      "type": "single",
+      "difficulty": 1,
+      "basis": "documented-fact",
+      "question": "When is the Clean Up page of a business object executed?",
+      "options": [
+        "When the object is first created",
+        "Automatically when the parent process ends, whether it completes, fails or is stopped from Control Room",
+        "Only when the process completes successfully",
+        "Only when called explicitly by an Action stage"
+      ],
+      "answer": [
+        1
+      ],
+      "explanation_es": "Correcta: Clean Up se ejecuta automáticamente al terminar el proceso padre, ya sea por finalización, error o stop desde Control Room. Initialise es el que se ejecuta al crear el objeto; no requiere llamada explícita.",
+      "sources": [
+        {
+          "title": "Business objects - initialise and clean up",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/helpInitAndCleanup.htm"
+        }
+      ]
+    },
+    {
+      "id": "OD-043",
+      "objective": "1.3",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "The Initialise page of an object contains a flow path that does not reach an End stage, and it fails at runtime. What is the consequence?",
+      "options": [
+        "Only the first action fails",
+        "Blue Prism skips Initialise and continues",
+        "The object is not loaded and the process using it fails",
+        "The Clean Up page runs instead"
+      ],
+      "answer": [
+        2
+      ],
+      "explanation_es": "Correcta: si la página Initialise no se puede ejecutar, el objeto no se carga y el proceso que lo usa falla. No se omite ni se sustituye por Clean Up.",
+      "sources": [
+        {
+          "title": "Business objects - initialise and clean up",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/helpInitAndCleanup.htm"
+        }
+      ]
+    },
+    {
+      "id": "OD-044",
+      "objective": "1.3",
+      "type": "multi",
+      "difficulty": 2,
+      "basis": "best-practice",
+      "question": "According to the Object Design Guide naming and design rules, which practices are recommended? Choose two.",
+      "options": [
+        "Drive the data written to the application through input parameters, even if the first process always uses the same value",
+        "Create one action per field to be written",
+        "Hard-code values that are unlikely to change",
+        "Name objects using the {Application Name - Screen Name} format",
+        "Name actions after the process that uses them, e.g. \"Update Customer Process Step 3\""
+      ],
+      "answer": [
+        0,
+        3
+      ],
+      "explanation_es": "Correctas: formato {Application - Screen} y escritura guiada por inputs para facilitar la reutilización. La guía pide evitar nombres específicos de procesos, permite rellenar todos los campos en una única acción y desaconseja valores fijos que impidan la reutilización.",
+      "sources": [
+        {
+          "title": "Blue Prism Learning - Object Design Guide v1.2 (PDF)",
+          "url": "https://community.blueprism.com/hfgie69872/attachments/hfgie69872/product-support/2135/1/5.Object%20Design%20Guide.pdf"
+        }
+      ]
+    },
+    {
+      "id": "OD-045",
+      "objective": "1.3",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "A developer writes Code stages in a business object and wants to use VB.NET in some stages and C# in others. Is this allowed?",
+      "options": [
+        "No, the language selected in the Business Object properties must be used consistently across all Code stages in that object",
+        "Yes, the language is set per Code stage",
+        "Yes, but only if Global Code is empty",
+        "No, objects only support VB.NET"
+      ],
+      "answer": [
+        0
+      ],
+      "explanation_es": "Correcta: el lenguaje (Visual Basic, C# o Python) se elige en las propiedades del objeto y debe usarse de forma consistente en todos sus Code stages. No se define por stage y no está limitado a VB.NET.",
+      "sources": [
+        {
+          "title": "Business Object stage (run mode, shared/shareable objects)",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/frmStagePropertiesObjectInfo.htm"
+        }
+      ]
+    },
+    {
+      "id": "OD-046",
+      "objective": "1.4",
+      "type": "single",
+      "difficulty": 1,
+      "basis": "documented-fact",
+      "question": "In the Blue Prism identification tool, how does a developer switch between spy modes and capture an element?",
+      "options": [
+        "Press Tab to change mode and double-click the element",
+        "Press Alt to cycle through spy modes, then hold Ctrl and left-click the element",
+        "Press Shift to change mode and right-click the element",
+        "Select the mode in System Manager before spying"
+      ],
+      "answer": [
+        1
+      ],
+      "explanation_es": "Correcta: se pulsa Alt para recorrer los modos y se captura manteniendo Ctrl y haciendo clic izquierdo. Las demás combinaciones no son las documentadas (Ctrl + clic derecho sale de la herramienta en Chromium mode).",
+      "sources": [
+        {
+          "title": "Spy modes",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/application-model-setup/spy-modes/am-spy-modes-landing.htm"
+        }
+      ]
+    },
+    {
+      "id": "OD-047",
+      "objective": "1.4",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "An application runs on a remote Citrix server and Application Modeller cannot identify its individual elements. Which spy mode is designed for this situation?",
+      "options": [
+        "HTML mode",
+        "Java mode",
+        "Region mode (surface automation)",
+        "UI Automation Navigator"
+      ],
+      "answer": [
+        2
+      ],
+      "explanation_es": "Correcta: Region mode (surface automation) captura una imagen de la pantalla y mapea regiones, imágenes y reconocimiento de caracteres; es útil para apps que no corren en la misma máquina que Blue Prism. HTML, Java o UIA requieren acceso a la tecnología de la aplicación.",
+      "sources": [
+        {
+          "title": "Region mode (surface automation)",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/application-model-setup/spy-modes/region-mode.htm"
+        }
+      ]
+    },
+    {
+      "id": "OD-048",
+      "objective": "1.4",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "In Region Editor, a developer defines a region around a text field whose content changes at every run. Which Location Method is appropriate?",
+      "options": [
+        "Image",
+        "Grayscale",
+        "Anywhere",
+        "Coordinates"
+      ],
+      "answer": [
+        3
+      ],
+      "explanation_es": "Correcta: Coordinates localiza la región por coordenadas fijas y está indicado para contenido dinámico (texto, checkboxes, combos). Image busca la imagen almacenada y sirve para contenido estático; Anywhere es un valor de Position; Grayscale es otro ajuste.",
+      "sources": [
+        {
+          "title": "Region mode (surface automation)",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/application-model-setup/spy-modes/region-mode.htm"
+        }
+      ]
+    },
+    {
+      "id": "OD-049",
+      "objective": "1.4",
+      "type": "single",
+      "difficulty": 3,
+      "basis": "documented-fact",
+      "question": "A region must be searched for across the whole parent element at runtime because an icon can appear in different places. Which combination is valid?",
+      "options": [
+        "Location Method Image with Position Anywhere",
+        "Location Method Coordinates with Position Anywhere",
+        "Location Method Coordinates with Position Relative",
+        "Location Method Image with Position Fixed and no padding"
+      ],
+      "answer": [
+        0
+      ],
+      "explanation_es": "Correcta: Position Anywhere busca en todo el elemento padre y solo está disponible con Location Method Image. Coordinates no busca la imagen; Fixed limita la búsqueda a la posición original más el padding.",
+      "sources": [
+        {
+          "title": "Region mode (surface automation)",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/application-model-setup/spy-modes/region-mode.htm"
+        }
+      ]
+    },
+    {
+      "id": "OD-050",
+      "objective": "1.4",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "A developer needs to read a grid of equally sized cells displayed in a surface-automated application into a collection. What should be defined in Region Editor?",
+      "options": [
+        "One region per cell, each read into a separate data item",
+        "A List region over the adjoining cells, read with a Read stage into a collection",
+        "An Image region with Position Anywhere",
+        "A Win32 element with Match Index"
+      ],
+      "answer": [
+        1
+      ],
+      "explanation_es": "Correcta: un List region es una serie de celdas adyacentes del mismo tamaño que un Read stage puede almacenar en una colección. Una región por celda es posible pero no es el mecanismo previsto; Image/Anywhere es para localizar imágenes; Win32 no aplica en surface automation.",
+      "sources": [
+        {
+          "title": "Region mode (surface automation)",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/application-model-setup/spy-modes/region-mode.htm"
+        }
+      ]
+    },
+    {
+      "id": "OD-051",
+      "objective": "1.4",
+      "type": "multi",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "A developer uses the native Recognise Text action on a region. Which statements are correct? Choose two.",
+      "options": [
+        "The inputs are font, foreground colour and background colour",
+        "The font must be generated before it is used",
+        "It uses the embedded Tesseract engine",
+        "It requires a minimum of 300 dpi and a Scale parameter",
+        "It requires a Language parameter such as \"fra\""
+      ],
+      "answer": [
+        0,
+        1
+      ],
+      "explanation_es": "Correctas: Recognise Text (reconocimiento nativo por fuentes) recibe font, color de primer plano y de fondo, y la fuente debe generarse antes. Tesseract, 300 dpi, Scale y Language corresponden a Read Text with OCR.",
+      "sources": [
+        {
+          "title": "Optical character recognition (OCR)",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/helpOCR.htm"
+        },
+        {
+          "title": "Region mode (surface automation)",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/application-model-setup/spy-modes/region-mode.htm"
+        }
+      ]
+    },
+    {
+      "id": "OD-052",
+      "objective": "1.4",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "Text must be read from a scanned document image displayed on screen, where font smoothing is enforced. Which Read action does Blue Prism recommend?",
+      "options": [
+        "Recognise Text",
+        "Global Send Keys with Ctrl+C",
+        "Get Window Text in Win32 mode",
+        "Read Text with OCR (Tesseract)"
+      ],
+      "answer": [
+        3
+      ],
+      "explanation_es": "Correcta: para texto suavizado o documentos escaneados, donde el reconocimiento nativo no es apropiado, Blue Prism usa el motor Tesseract mediante Read Text with OCR. Recognise Text depende de fuentes exactas; leer el texto de ventana Win32 no funciona sobre una imagen; Send Keys no es un método de lectura.",
+      "sources": [
+        {
+          "title": "Optical character recognition (OCR)",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/helpOCR.htm"
+        }
+      ]
+    },
+    {
+      "id": "OD-053",
+      "objective": "1.4",
+      "type": "single",
+      "difficulty": 3,
+      "basis": "documented-fact",
+      "question": "Read Text with OCR returns poor results on small on-screen text. What does the documentation suggest?",
+      "options": [
+        "Set the Scale parameter (typically 4 or 5) to enlarge the captured region, because Tesseract needs at least 300 dpi",
+        "Set Page Segmentation Mode to OSD",
+        "Enable \"Smooth edges of screen fonts\"",
+        "Increase Colour Tolerance to 255"
+      ],
+      "answer": [
+        0
+      ],
+      "explanation_es": "Correcta: Tesseract necesita al menos 300 dpi; el parámetro Scale aumenta artificialmente el tamaño de la región y suele funcionar con 4 o 5. OSD solo detecta orientación y escritura; activar el suavizado no ayuda; Colour Tolerance es un ajuste de búsqueda de imágenes de región.",
+      "sources": [
+        {
+          "title": "Optical character recognition (OCR)",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/helpOCR.htm"
+        }
+      ]
+    },
+    {
+      "id": "OD-054",
+      "objective": "1.4",
+      "type": "multi",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "A process must read French text with Read Text with OCR on several runtime resources. Which steps are required? Choose two.",
+      "options": [
+        "Import the French font into System - Fonts",
+        "Set Page Segmentation Mode to French",
+        "Install any Tesseract language file version, because they are backward compatible",
+        "Copy the Tesseract 4.0.0 French language files (fra) into the Tesseract tessdata folder on each required device",
+        "Specify the language code fra in the Language parameter of the Read Text with OCR action"
+      ],
+      "answer": [
+        3,
+        4
+      ],
+      "explanation_es": "Correctas: los language packs se copian en Tesseract\\tessdata en cada dispositivo y el código (p.ej. fra) se indica en el parámetro Language. Las fuentes de System - Fonts son para el reconocimiento nativo; Page Segmentation Mode no es un idioma; hay que usar la versión mayor correcta (4.0.0).",
+      "sources": [
+        {
+          "title": "Optical character recognition (OCR)",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/helpOCR.htm"
+        }
+      ]
+    },
+    {
+      "id": "OD-055",
+      "objective": "1.4",
+      "type": "single",
+      "difficulty": 1,
+      "basis": "documented-fact",
+      "question": "Before using Blue Prism font-based character recognition, which Windows setting must be disabled?",
+      "options": [
+        "ClearType tuner for the Blue Prism process only",
+        "Windows Defender real-time protection",
+        "Smooth edges of screen fonts (Performance Options > Visual Effects)",
+        "Display scaling above 100%"
+      ],
+      "answer": [
+        2
+      ],
+      "explanation_es": "Correcta: la documentación de Fonts y Region mode indica desactivar \"Smooth edges of screen fonts\" en Performance Options > Visual Effects. Las otras opciones no están documentadas como requisito.",
+      "sources": [
+        {
+          "title": "Fonts",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/helpFonts.htm"
+        },
+        {
+          "title": "Region mode (surface automation)",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/application-model-setup/spy-modes/region-mode.htm"
+        }
+      ]
+    },
+    {
+      "id": "OD-056",
+      "objective": "1.4",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "A developer created a custom font in the development environment for character recognition. How is it moved to production?",
+      "options": [
+        "Fonts are stored in the object XML, so exporting the object is enough",
+        "Fonts are regenerated automatically on first use",
+        "Copy the .ttf file to each runtime resource",
+        "Export the font from System - Fonts and import it in the target environment from the BP Font XML file"
+      ],
+      "answer": [
+        3
+      ],
+      "explanation_es": "Correcta: las fuentes se guardan en la base de datos y se gestionan en System - Fonts; se exportan y se importan como XML entre entornos. No viajan dentro del objeto, no son ficheros .ttf y no se regeneran solas.",
+      "sources": [
+        {
+          "title": "Fonts",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/helpFonts.htm"
+        }
+      ]
+    },
+    {
+      "id": "OD-057",
+      "objective": "1.4",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "best-practice",
+      "question": "A Write stage does not work on a Windows application text field. According to the Global Send Keys guide (non-Citrix application), which method should be tried next?",
+      "options": [
+        "Windows Press Keys in a Navigate stage",
+        "Global Send Key Events",
+        "Global Send Keys",
+        "Surface automation with Region mode"
+      ],
+      "answer": [
+        0
+      ],
+      "explanation_es": "Correcta: el orden recomendado fuera de Citrix es Write stage → Windows Press Keys → Global Send Keys → Global Send Key Events. Region mode no es un método de entrada de texto.",
+      "sources": [
+        {
+          "title": "Global Send Keys and Global Send Key Events",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Guides/global-send-keys/global-send-keys.htm"
+        }
+      ]
+    },
+    {
+      "id": "OD-058",
+      "objective": "1.4",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "Text must be entered into an application delivered through a Citrix thin client. Which method does Blue Prism state will work?",
+      "options": [
+        "Write stage",
+        "Global Send Key Events",
+        "Global Send Keys",
+        "Windows Press Keys"
+      ],
+      "answer": [
+        1
+      ],
+      "explanation_es": "Correcta: Global Send Key Events es el método de bajo nivel recomendado para Citrix y el único que funciona con clientes ligeros Citrix. Write y Windows Press Keys requieren la tecnología local de la app; Global Send Keys es de más alto nivel y la guía no la indica para Citrix.",
+      "sources": [
+        {
+          "title": "Global Send Keys and Global Send Key Events",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Guides/global-send-keys/global-send-keys.htm"
+        }
+      ]
+    },
+    {
+      "id": "OD-059",
+      "objective": "1.4",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "Which Global Send Key Events text sends Ctrl+C?",
+      "options": [
+        "^c",
+        "{CTRL}+c",
+        "<{CTRL}c>{CTRL}",
+        "%c"
+      ],
+      "answer": [
+        2
+      ],
+      "explanation_es": "Correcta: en Global Send Key Events, < indica key down y > key up, así que <{CTRL}c>{CTRL} pulsa Ctrl, pulsa y suelta C y suelta Ctrl. ^c es la sintaxis de Global Send Keys; las otras no son válidas para Ctrl+C.",
+      "sources": [
+        {
+          "title": "Global Send Keys and Global Send Key Events syntax",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Guides/global-send-keys/global-send-keys-codes.htm"
+        }
+      ]
+    },
+    {
+      "id": "OD-060",
+      "objective": "1.4",
+      "type": "multi",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "A Global Send Keys action works when the developer runs it interactively but fails on an unattended runtime resource. Which documented prerequisites should be checked? Choose two.",
+      "options": [
+        "The target window must be activated as the topmost window and the target field must have focus",
+        "The element must have a dynamic attribute",
+        "The runtime resource must run in Command mode",
+        "The application must be spied in HTML mode",
+        "The desktop must exist and not be locked or showing a screen saver"
+      ],
+      "answer": [
+        0,
+        4
+      ],
+      "explanation_es": "Correctas: Send Keys requiere un escritorio persistente (no bloqueado ni con salvapantallas), ventana activada al frente y el elemento con foco (Activate Application, Global Mouse Click Centre y pausas). Los atributos dinámicos, el Command mode o HTML mode no son requisitos.",
+      "sources": [
+        {
+          "title": "Global Send Keys and Global Send Key Events",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/Guides/global-send-keys/global-send-keys.htm"
+        }
+      ]
+    },
+    {
+      "id": "OD-061",
+      "objective": "1.4",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "A Wait stage has two conditions: \"Save dialog CheckExists = True\" and \"Error window CheckExists = True\", with a 10-second timeout and no link from the Time Out stage. Neither appears. What happens?",
+      "options": [
+        "The conditions are re-checked from the first row until the timeout elapses, and then the object stops with an error because there is no Time Out link",
+        "The object continues along the first branch",
+        "The Wait stage waits indefinitely",
+        "The second condition is assumed True"
+      ],
+      "answer": [
+        0
+      ],
+      "explanation_es": "Correcta: las condiciones se evalúan en orden y en bucle hasta cumplir una o agotar el timeout; si no hay enlace desde Time Out, el objeto se detiene con error. No sigue la primera rama, no espera indefinidamente ni asume condiciones.",
+      "sources": [
+        {
+          "title": "Wait stage",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/frmStagePropertiesWait.htm"
+        }
+      ]
+    },
+    {
+      "id": "OD-062",
+      "objective": "1.4",
+      "type": "single",
+      "difficulty": 1,
+      "basis": "documented-fact",
+      "question": "A Java desktop application must be automated with Java spy mode. What prerequisites does Blue Prism document?",
+      "options": [
+        "None; Java mode is always available",
+        "Java mode requires the appropriate license and may require Java Access Bridge to be installed",
+        "Java mode requires the Chrome extension",
+        "Java mode only works inside Region Editor"
+      ],
+      "answer": [
+        1
+      ],
+      "explanation_es": "Correcta: Java mode solo está disponible con la licencia adecuada y puede requerir instalar Java Access Bridge. No depende de la extensión de Chrome ni de Region Editor.",
+      "sources": [
+        {
+          "title": "Java spy mode",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/application-model-setup/spy-modes/spy-java-overview.htm"
+        }
+      ]
+    },
+    {
+      "id": "OD-063",
+      "objective": "1.4",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "A toolbar is spied in Win32 mode, but only the whole toolbar is captured, not its individual buttons. The developer needs to know if one specific toolbar button is disabled. Which approach does Blue Prism guidance suggest?",
+      "options": [
+        "Use the Win32 Enabled attribute of the toolbar",
+        "Use the X and Y attributes of the button",
+        "Spy the button in Accessibility mode and use its Unavailable attribute",
+        "Use the Win32 ChildCount attribute"
+      ],
+      "answer": [
+        2
+      ],
+      "explanation_es": "Correcta: el modo Accessibility ofrece más granularidad y puede identificar botones individuales; su atributo Unavailable es más fiable que Enabled de Win32, que se referiría a la toolbar padre. X/Y y ChildCount no indican si el botón está deshabilitado.",
+      "sources": [
+        {
+          "title": "Choosing attributes",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/helpChoosingRequiredAttributes.htm"
+        },
+        {
+          "title": "Active accessibility attributes",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/attributes-aa.htm"
+        }
+      ]
+    },
+    {
+      "id": "OD-064",
+      "objective": "1.4",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "A Read stage has three rows and the second row fails because its element cannot be found. What happens?",
+      "options": [
+        "Rows one and three are stored and row two is skipped",
+        "Row two returns an empty value",
+        "The stage retries row two indefinitely",
+        "The business object halts execution with an error, and the calling process action fails"
+      ],
+      "answer": [
+        3
+      ],
+      "explanation_es": "Correcta: las filas se ejecutan en orden y, si una falla, el objeto se detiene con error y la acción del proceso que lo llamó falla. No se salta, no reintenta indefinidamente ni devuelve vacío.",
+      "sources": [
+        {
+          "title": "Read stage",
+          "url": "https://documentation.blueprism.com/bp-7-6/en-us/frmStagePropertiesRead.htm"
+        }
+      ]
+    }
+  ],
+  "labs": [
+    {
+      "objective": "1.1",
+      "title_es": "Lab: atributos Wildcard y Dynamic en Notepad/Calculadora",
+      "steps_md": "1. Abre Notepad y guarda un fichero `Test1.txt`. En Object Studio crea un objeto *Lab - Notepad* con Application Modeller (Windows application, attach por título).\n2. Espía la ventana principal en **Win32**. Observa *Window Text* = `Test1.txt - Notepad` (o similar).\n3. Cambia el Match Type de Window Text a **Wildcard** con valor `*- Notepad` y pulsa **Highlight**. Abre otro fichero y verifica que sigue encontrándolo.\n4. Ahora pon el atributo en **Dynamic**: comprueba que el campo Value se deshabilita.\n5. Crea una acción *Wait For Document* con input `Document Name`; en un Wait stage usa el elemento y pulsa **Params (...)**; asigna la expresión `[Document Name] & \" - Notepad\"` (literal entre comillas).\n6. Prueba con un nombre correcto y otro incorrecto: el primero sigue la rama de la condición y el segundo la de Time Out.\n7. Experimenta: marca X/Y, maximiza la ventana y comprueba cómo falla la identificación. Prueba Copy/Paste Element Mask en otro elemento.\n**Resultado esperado:** entiendes cuándo usar Wildcard (patrón fijo) frente a Dynamic (valor en ejecución) y por qué evitar coordenadas."
+    },
+    {
+      "objective": "1.2",
+      "title_es": "Lab: CSS selector, XPath y Tracking ID en Chrome/Edge",
+      "steps_md": "1. Crea un objeto *Lab - Browser* con *Browser-based Application (Chrome or Edge Chromium)*, lanzando el navegador con una URL de prueba (p.ej. una página pública de formularios de prueba) y marca **Wait for extension to load**.\n2. Espía un campo de texto. Revisa Web ID, Web Class, Web Element Type, Web Path/XPath y Web CSS Selector.\n3. Deja solo **Web ID** (si existe) y pulsa Highlight. Después deja solo **Web CSS Selector** con `#<id>` y compara tiempos.\n4. Abre F12 (Ctrl+Shift+C), copia el XPath del elemento y compáralo con el de Blue Prism. Genera un XPath con `*` y Match Type Wildcard (recuerda: en 7.4+ `?` y `#` no valen en XPath).\n5. En la acción Launch guarda el **Tracking ID** como output en un data item Text; úsalo en un Write y en Detach.\n6. (Opcional, 7.2+) Lanza con `--remote-debugging-port=9222 --user-data-dir=C:/bp-profile`, instala el web driver con la misma versión mayor y ejecuta **Invoke JavaScript**; comprueba en el Administrador de tareas BluePrism.JavaScriptInvoker.exe.\n**Resultado esperado:** sabes elegir el atributo web más estable y configurar JS y multi-instancia."
+    },
+    {
+      "objective": "1.3",
+      "title_es": "Lab: objetos por pantalla, Attach seguro y wrapper object",
+      "steps_md": "1. Con una app de prueba (p.ej. Calculadora o una web de demo) crea: **App - Basic Actions** (Launch, Close), **App - Screen A** (Attach, Read Data, Write Data).\n2. En *Screen A* crea una página **Attach** que primero compruebe si el objeto ya está adjunto (p.ej. con un Wait/Read sobre la ventana principal) y solo haga Attach si no está adjunto; haz que Read Data y Write Data llamen a Attach como primer stage.\n3. Deja una página helper **sin publicar** y comprueba que no aparece en el Action stage de un proceso.\n4. Crea **App - Wrapper** sin application model que llame a Basic Actions.Launch + Screen A.Write Data + Screen A.Read Data.\n5. Crea un proceso que llame al wrapper dentro de un bucle de 20 iteraciones; compáralo con una versión que use un **sub-proceso** con la misma lógica (observa memoria en el Administrador de tareas en ejecuciones largas).\n6. Cambia el run mode de un objeto a **Foreground** y otro a **Exclusive** y observa el run mode resultante del proceso.\n**Resultado esperado:** dominas la arquitectura en capas y cuándo preferir wrapper objects."
+    },
+    {
+      "objective": "1.4",
+      "title_es": "Lab: Region mode, OCR y Global Send Key Events",
+      "steps_md": "1. Desactiva *Smooth edges of screen fonts* (Rendimiento > Efectos visuales).\n2. En Application Modeller espía una ventana con Alt hasta **Region mode** y Ctrl+clic. Crea una región de texto (Location Method **Coordinates**) y una región de icono (**Image**, Position **Anywhere**).\n3. Read stage: **Recognise Text** sobre la región de texto (Font generada con *Identify System Font*, colores). Compara con **Recognise Text (OCR Plus)** y con **Read Text with OCR** (Scale 4).\n4. Crea un **List region** sobre una lista y léela a una colección.\n5. En Notepad prueba en un Navigate: Activate Application → Global Mouse Click Centre → **Global Send Keys** `Hola{ENTER}` → **Global Send Key Events** `<{CTRL}a>{CTRL}`; ajusta *Pause After Each Step* e *Interval*.\n6. Bloquea la sesión y repite: verifica que Send Keys falla.\n**Resultado esperado:** sabes elegir entre lectura nativa, OCR Plus, Tesseract y entrada por teclado global."
+    }
+  ],
+  "open_doubts": [
+    "Exact list of Read stage actions per element type (Get Text, Get Window Text, Get Current Value, Get Table...) is not on a public v7 doc page I could open; no questions were written on specific read action names except the documented OCR actions.",
+    "Navigate browser actions beyond those documented (Launch/Attach/Detach/Terminate, Insert/Invoke JavaScript, Invoke JavaScript Event) were not enumerated in docs; kept questions to documented behaviour.",
+    "The XPath wildcard limitation (? and # unsupported) appears in docs from 7.4 onward only; the question states the version.",
+    "Chromium spy mode for Chrome/Edge exists only from 7.5 (Electron from 7.4); Check element exists (Read/Write/Navigate) and Enforce strict timeout (Wait) are 7.6 features and were excluded from questions.",
+    "The Global Send Keys page contradicts itself on whether GSK targets the active app or the attached app; no question on that point.",
+    "Official \"Advanced Browser Automation\" learning-plan course content could not be accessed; coverage is based on product docs and the Attribute tuning best practice guide.",
+    "Solution Design sub-process/wrapper guidance is taken from the Blue Prism Portal Solution Design page (and its Korean training-guide translation); the English training PDF was not found."
+  ]
+}

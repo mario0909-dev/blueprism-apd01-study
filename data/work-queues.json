@@ -1,0 +1,1775 @@
+{
+  "cluster": "work-queues",
+  "title_es": "Work Queues y múltiples digital workers",
+  "objectives": [
+    "2.5",
+    "3.4"
+  ],
+  "summary": [
+    {
+      "objective": "2.5",
+      "title_es": "Gestión de Work Queues y datos de los work items",
+      "body_md": "### Qué es una Work Queue\nUna **Work Queue** modela la puesta en cola, el **bloqueo (locking)** y el reporting de work items en un entorno Blue Prism. Se crean y configuran en **System > Workflow > Work Queues** (System Manager) y se monitorizan/alteran en **Control Room > Queue Management**. Desde los procesos se trabajan con el objeto interno **Internal – Work Queues** (la documentación completa de cada acción está en el icono de información del diálogo de propiedades de la acción en Studio).\n\n### Estados de un work item (workflow states)\n| Estado | Significado |\n|---|---|\n| **Pending** | Estado por defecto al añadirse; espera a un digital worker |\n| **Locked** | Seleccionado por un proceso (Get Next Item); nadie más puede acceder ni alterar su contenido |\n| **Complete(d)** | Procesado con éxito |\n| **Exception** | Ha fallado de algún modo durante un intento |\n| **Deferred** | Pospuesto hasta una fecha/hora; no se selecciona hasta que llega |\n\nEn el panel de Control Room los filtros agrupan **Pending/Deferred**, **Locked**, **Completed** y **Exceptioned**.\n\n### Contenido y metadatos de un item\n- **Key**: texto que identifica el item. **No se puede cambiar una vez creado el item.** Sale del campo indicado en **Key field** de la cola (columna de la colección *Data*). Puede dejarse vacío (p. ej. datos confidenciales): entonces los items no tienen key.\n- **Priority**: numérica; **número más bajo = más prioridad**; si se deja vacía en *Add To Queue* vale **0** (la máxima). Se cambia con **Set Priority**.\n- **Status**: texto libre que indica un estado simple; se cambia con **Update Status** (o *Edit Status* en Control Room).\n- **Tags**: etiquetas de texto (**Tag Item** / **Untag Item**). Sirven para agrupar, filtrar en **Get Next Item** (*Tag Filter*) y en Control Room, y para registrar cómo se procesó (tipo de excepción, valores de salida). Aparecen en el informe de rendimiento.\n- **Data**: colección arbitraria con los datos del caso.\n\n### Configuración de la cola (System Manager – Workflow)\n- **Name** (Apply para guardar). Se pueden crear **grupos** de colas (clic derecho en el nodo raíz).\n- **Key field**: opcional.\n- **Maximum Attempts**: limita cuántas veces un caso puede volver a cogerse; al alcanzarse el límite el caso queda marcado como excepción definitivamente. **Por defecto no hay reintentos**: una excepción es el final del procesamiento del item.\n- **Encrypted** + **Encryption Scheme**: por defecto los datos se guardan en **texto plano** en la BD; con cifrado se cifran al guardar y se descifran al recuperar automáticamente. Requiere un Encryption Scheme configurado. Si la clave del esquema no se encuentra en el servidor aparece **Unresolved Key** y las operaciones sobre items probablemente fallarán. Con **cifrado basado en application server**, los endpoints de work queue de la **Blue Prism API** no soportan colas con cifrado a nivel de cola (hace falta cifrado basado en base de datos).\n- **Retry items in this queue in the event of an unexpected session termination**: si un runtime resource termina inesperadamente dejando un item Locked, al reiniciarse se crea automáticamente un reintento (sujeto al máximo de reintentos).\n- **Active Queue**: asigna proceso + resource group (ver 3.4).\n- **Pausar** una cola: aparece **vacía** para los procesos (Get Next no devuelve nada).\n- **Borrar** una cola: solo si está **vacía**.\n\n### Orden de selección (Get Next Item)\nPor defecto: **prioridad** y, a igual prioridad, **FIFO** (el que lleva más tiempo). Ejemplo: prioridad 2 siempre antes que 5. Riesgo: items de baja prioridad que nunca se trabajen (mitigar con suficientes digital workers o lógica adicional).\n**Novedad v7.5**: SLA / SLA Deadline (máx. 1000 días) y *Sort Order* en Get Next Item: **Priority (Default)**, **Priority and SLA**, **SLA** (ignora la prioridad). En versiones anteriores no existe; en el examen, si no se indica versión, asume prioridad + FIFO.\n\n### Acciones principales del objeto Internal – Work Queues\n- **Add To Queue**: Queue Name, Data (colección, una fila por item), opcionales Defer Until, Priority, Tags, Status.\n- **Get Next Item**: Queue Name, Key Filter, Tag Filter → Item ID (vacío si no hay items), Data, Status, Attempts. **Bloquea** el item devuelto.\n- **Mark Completed** / **Mark Exception** (Exception Reason, Retry, Keep Locked → New Item ID) / **Defer** (Until): liberan el lock. Solo el proceso/VBO que tiene el lock puede cambiar el workflow state.\n- **Update Status**, **Tag Item**, **Untag Item**, **Set Priority**, **Get Item Data**, **Is Item In Queue**, **Get Pending Items**, **Delete Processed Items**, **Unlock Item**...\n- **Reintentos**: cuando un item se marca con excepción y la cola admite reintentos, se re-encola con el **número de intento incrementado**; cada intento es **una línea distinta** en Control Room (*View all attempts of this item*).\n\n### Control Room – Queue Management\n- **Unlock Selected Case(s)**: libera locks huérfanos (p. ej. tras fallar un proceso).\n- **Mark Selected Case(s) with Exception**: **no crea reintento** aunque la cola lo permita; solo para items **Pending o Deferred**.\n- **Delete Worked Case(s) from Selection**: solo items totalmente trabajados (Completed, o Exception **sin reintento pendiente**). También vía acción *Delete Processed Items*.\n- **Force Retry**: sobrepasa el máximo de intentos; si **algún** item seleccionado no puede reintentarse, **se aborta toda la operación** (típico: ya tiene instancia pendiente o está completado).\n- **Change Deferral Date**, **Edit Status**, **Copy Item Key**, **Export current view as report** (CSV), **View Log** (sesión asociada: añadir, Get Next, defer, complete, exception).\n- **Show Positions in Queue**: posición 1 = siguiente en salir; items trabajados o diferidos no tienen número.\n\n### Filtros de Control Room\n- Texto (Resource, Item Key, Status): contiene, sin distinguir mayúsculas.\n- **Tags**: `tag` o `+tag` = tiene el tag; `-tag` = no lo tiene; términos separados por `;` se combinan con **AND** (no OR). Comodines `*` (cualquier texto) y `?` (un carácter); asterisco literal con `**`; no hay escape para `?`.\n- Números (Attempt): `> 1, <=3`. Fechas: Today, Last 5 days, `> 2014-05-01`. Timespans (Worktime): redondeo a segundos; **el worktime solo se actualiza cuando el item se libera**.\n- **Filter sets** guardables y uno por defecto por cola.",
+      "key_points_es": [
+        "Cinco workflow states: Pending, Locked, Complete, Exception, Deferred.",
+        "La Key no puede cambiarse tras crear el item; el Key field de la cola es opcional.",
+        "Prioridad: número menor = más prioridad; vacío = 0; a igual prioridad FIFO.",
+        "Por defecto no hay reintentos; Maximum Attempts limita los intentos y al llegar al límite queda en Exception.",
+        "Cada reintento es una nueva línea con número de intento incrementado.",
+        "Marcar excepción desde Control Room nunca crea reintento y solo aplica a Pending/Deferred.",
+        "Force Retry ignora el máximo pero es todo-o-nada.",
+        "Cola pausada = aparece vacía para Get Next Item.",
+        "Tag filter: +incluye, -excluye, ; = AND; * y ? comodines (filtro de Control Room).",
+        "Worktime solo se actualiza al liberar el item (defer, complete o exception)."
+      ],
+      "sources": [
+        {
+          "title": "Work queues (Blue Prism Enterprise 7.3)",
+          "url": "https://documentation.blueprism.com/bp-7-3/en-us/helpQueues.htm"
+        },
+        {
+          "title": "Work Queues (Blue Prism Enterprise 7.5)",
+          "url": "https://documentation.blueprism.com/bp-7-5/en-us/helpQueues.htm"
+        },
+        {
+          "title": "Queue management (Blue Prism Enterprise 7.5)",
+          "url": "https://documentation.blueprism.com/bp-7-5/en-us/control-queues.html"
+        },
+        {
+          "title": "Workflow – work queues (Blue Prism Enterprise 7.5)",
+          "url": "https://documentation.blueprism.com/bp-7-5/en-us/sysman-queues.html"
+        },
+        {
+          "title": "Work Queues internal business object (SS&C Blue Prism WorkHQ docs – same Internal Work Queues object design; verify in Studio info icon)",
+          "url": "https://documentation.blueprism.com/workhq/en-us/design-studio/internal-business-objects/work-queues-business-object.htm"
+        }
+      ]
+    },
+    {
+      "objective": "3.4",
+      "title_es": "Diseño de soluciones con múltiples digital workers",
+      "body_md": "### Por qué una Work Queue permite escalar\nSolo **un proceso o VBO dentro de una sesión** puede trabajar un item a la vez: **Get Next Item** lo bloquea (Locked) y nadie más puede seleccionarlo ni alterarlo. Por eso varios digital workers pueden ejecutar el mismo proceso contra la misma cola **sin coger el mismo caso dos veces**. El lock se libera al **Defer**, **Mark Completed** o **Mark Exception**. Si una sesión muere dejando locks, se liberan con **Unlock** en Control Room o con la opción de cola *Retry items ... unexpected session termination*.\n\n### Patrón loader / worker (producer–consumer)\n- Un **loader** (normalmente una sola instancia) lee la fuente y hace **Add To Queue**.\n- N **workers** iteran: Get Next Item → si Item ID vacío, terminar → trabajar → Mark Completed / Mark Exception → comprobar **IsStopRequested()** → siguiente.\n- **Evitar duplicados**: usa un **Key field** significativo (nº de cuenta, factura...) y comprueba con **Is Item In Queue** (por Key) antes de añadir si el loader puede ejecutarse más de una vez.\n- **Tags y Key Filter** permiten que diferentes workers se especialicen (p. ej. `+Urgent`) o separar el trabajo; varias colas para procesos multi-etapa; **Defer** para casos que deben esperar.\n\n### Environment Locking (secciones críticas)\nCuando lo que hay que proteger **no es un work item** sino un recurso compartido (un fichero de red que solo una sesión debe actualizar, o tomar el control del propio resource PC brevemente), se usa el objeto interno **Environment Locking** con 3 acciones: **Acquire Lock**, **Release Lock**, **Query Lock** (parámetros detallados en el icono de información de Studio).\n- El lock se **crea automáticamente al adquirirse** si no existe; solo se **borra** desde el panel de Locking de System Manager (Workflow).\n- Está ligado a la **sesión** que lo adquirió: si la sesión termina (normalmente o por excepción) se libera.\n- **Lock huérfano**: si el resource no puede hablar con la BD al acabar la sesión (caída del SO, disco) o se cuelga una sesión de debug, sigue bloqueado → **Release Lock(s)** en *System > Workflow > Environment Locks*. **Delete Lock(s)** solo borra locks libres. Filtros por Name, Resource, Process, Last Comment, Lock Time.\n- Buena práctica: mantener la sección crítica lo más corta posible.\n\n### Active Queues\nVinculan la cola con sesiones: defines un **target** de resources y el **Active Queue Controller** crea/detiene sesiones para alcanzarlo.\n- Requisitos: **proceso publicado**, que **no dependa de startup parameters**, y un **resource group** existente (no resource pools).\n- Arranque: usa el **resource menos ocupado**; si falla, reintenta en otros; **tras tres intentos abandona y decrementa el target** (error en el event log de Windows).\n- Parada: envía **stop request a las sesiones más antiguas primero**; la sesión queda *Stopping*, sigue contando y no coge trabajo nuevo. Es una parada **cooperativa**: el proceso debe comprobar **IsStopRequested()** con una decision stage en su bucle principal.\n- Si una sesión termina **sin** stop request previo → **se decrementa el target** y no se crea sesión de reemplazo.\n- **No se recomiendan resource pools** dentro de active queues (el pool cuenta como un único resource).\n\n### Resource pools\nAgrupan resources como una sola entidad; un **controller** distribuye. Se crea **una sola sesión** en un miembro disponible; si no hay ninguno disponible no se crea sesión. Un resource solo puede pertenecer a **un pool** y entonces solo se usa a través del pool (los schedules que lo apuntaban directamente fallan). Nombre sin espacios y no renombrable. **No recomendado con Login Agent.**\n\n### Run Mode y concurrencia en un mismo resource\nEl Run Mode de un proceso = el **más restrictivo** de los objetos que usa.\n| Run Mode | Puede convivir con |\n|---|---|\n| **Background** | cualquier proceso excepto Exclusive |\n| **Foreground** | solo procesos Background; un único Foreground a la vez |\n| **Exclusive** | ningún otro proceso |\nPara escalar procesos de UI (Foreground/Exclusive) se necesitan **más resources**, no más sesiones en el mismo.\n\n### Parada controlada y control desde Control Room\n- **Request Stop** marca un flag que el proceso lee con **IsStopRequested()** → sale limpiamente entre casos. **Immediate Stop / Stop Selection** lo detiene en seco.\n- Arrancar un proceso en varios resources: seleccionar varios resources y arrastrar el proceso.\n- **Session variables**: data items con Exposure **Session** se pueden ver y modificar desde Control Room (p. ej. un parámetro de throttling). Exposure **Environment** toma el valor del Environment Variable y **no puede cambiarse dentro de la sesión**; **Statistic** guarda el valor en BD para reporting.\n- **Pausar la cola** hace que todos los workers la vean vacía (útil para frenar a todos los bots sin matar sesiones).",
+      "key_points_es": [
+        "Get Next Item bloquea el item: dos bots nunca trabajan el mismo item a la vez.",
+        "Patrón loader/worker: un loader añade, N workers consumen con Get Next Item.",
+        "Duplicados: Key significativa + Is Item In Queue antes de Add To Queue.",
+        "Environment Locking: Acquire Lock / Release Lock / Query Lock para recursos compartidos que no son items.",
+        "Los environment locks se liberan al acabar la sesión; los huérfanos se liberan en System > Workflow > Environment Locks.",
+        "Active queue: proceso publicado sin startup parameters + resource group; no usar resource pools.",
+        "Active queue para sesiones más antiguas primero y depende de IsStopRequested().",
+        "Run Mode del proceso = el más restrictivo de sus objetos; Foreground solo convive con Background.",
+        "Un resource solo puede estar en un pool; un pool crea una sola sesión.",
+        "Exposure Session = editable desde Control Room; Environment = no modificable en la sesión."
+      ],
+      "sources": [
+        {
+          "title": "Active queues (Blue Prism Enterprise 7.3)",
+          "url": "https://documentation.blueprism.com/bp-7-3/en-us/active-queues.html"
+        },
+        {
+          "title": "Environment locking (Blue Prism Enterprise 7.3)",
+          "url": "https://documentation.blueprism.com/bp-7-3/en-us/helpEnvironmentLocking.htm"
+        },
+        {
+          "title": "Environment Locking Maintenance (Blue Prism Enterprise 7.3)",
+          "url": "https://documentation.blueprism.com/bp-7-3/en-us/helpSystemManagerLocking.htm"
+        },
+        {
+          "title": "Control Room (Blue Prism Enterprise 7.3)",
+          "url": "https://documentation.blueprism.com/bp-7-3/en-us/frmControlRoom.htm"
+        },
+        {
+          "title": "Object information – Run Mode (Blue Prism Enterprise 7.3)",
+          "url": "https://documentation.blueprism.com/bp-7-3/en-us/frmStagePropertiesObjectInfo.htm"
+        },
+        {
+          "title": "Resource pools (Blue Prism Enterprise 7.3)",
+          "url": "https://documentation.blueprism.com/bp-7-3/en-us/helpResourcePools.htm"
+        },
+        {
+          "title": "Data item properties – Exposure (Blue Prism Enterprise 7.3)",
+          "url": "https://documentation.blueprism.com/bp-7-3/en-us/frmStagePropertiesData.htm"
+        },
+        {
+          "title": "Work Queues (Blue Prism Enterprise 7.5)",
+          "url": "https://documentation.blueprism.com/bp-7-5/en-us/helpQueues.htm"
+        },
+        {
+          "title": "Workflow – work queues (Blue Prism Enterprise 7.5)",
+          "url": "https://documentation.blueprism.com/bp-7-5/en-us/sysman-queues.html"
+        }
+      ]
+    }
+  ],
+  "flashcards": [
+    {
+      "objective": "2.5",
+      "front": "Workflow states de un work item",
+      "back": "Pending, Locked, Complete, Exception y Deferred."
+    },
+    {
+      "objective": "2.5",
+      "front": "¿Se puede cambiar la Key de un item?",
+      "back": "No. La key no puede cambiarse una vez creado el item."
+    },
+    {
+      "objective": "2.5",
+      "front": "Prioridad por defecto en Add To Queue",
+      "back": "0 (la más alta). Número menor = mayor prioridad."
+    },
+    {
+      "objective": "2.5",
+      "front": "Orden por defecto de Get Next Item",
+      "back": "Prioridad y, a igual prioridad, FIFO."
+    },
+    {
+      "objective": "2.5",
+      "front": "Reintentos por defecto de una cola",
+      "back": "Ninguno: una excepción es el final del procesamiento del item."
+    },
+    {
+      "objective": "2.5",
+      "front": "Maximum Attempts alcanzado",
+      "back": "El caso queda marcado como excepción y el proceso no puede generar más reintentos (solo Force Retry en Control Room)."
+    },
+    {
+      "objective": "2.5",
+      "front": "Mark with Exception desde Control Room",
+      "back": "No crea reintento nunca y solo vale para items Pending o Deferred."
+    },
+    {
+      "objective": "2.5",
+      "front": "Force Retry",
+      "back": "Crea un reintento ignorando el máximo; si algún item no se puede reintentar, se aborta toda la operación."
+    },
+    {
+      "objective": "2.5",
+      "front": "Delete Worked Case(s)",
+      "back": "Borra solo items Completed o Exception sin reintento pendiente."
+    },
+    {
+      "objective": "2.5",
+      "front": "Cola pausada",
+      "back": "Aparece vacía: Get Next no devuelve nada."
+    },
+    {
+      "objective": "2.5",
+      "front": "Tag filter: + / - / ;",
+      "back": "+tag incluye (implícito), -tag excluye, ; combina términos con AND."
+    },
+    {
+      "objective": "2.5",
+      "front": "Comodines del filtro de tags (Control Room)",
+      "back": "* = cualquier texto, ? = un carácter, ** = asterisco literal."
+    },
+    {
+      "objective": "2.5",
+      "front": "¿Cuándo se actualiza el Worktime?",
+      "back": "Solo al liberar el item: defer, complete o exception."
+    },
+    {
+      "objective": "2.5",
+      "front": "Unresolved Key en una cola cifrada",
+      "back": "No se encuentra la clave del encryption scheme: las operaciones sobre items probablemente fallarán."
+    },
+    {
+      "objective": "2.5",
+      "front": "Retry items ... unexpected session termination",
+      "back": "Crea reintento automático del item que quedó Locked cuando el runtime resource se reinicia (según máximo de reintentos)."
+    },
+    {
+      "objective": "2.5",
+      "front": "Sort Order en Get Next Item (v7.5)",
+      "back": "Priority (Default), Priority and SLA, SLA."
+    },
+    {
+      "objective": "3.4",
+      "front": "¿Qué garantiza que dos bots no trabajen el mismo item?",
+      "back": "El lock que aplica Get Next Item al item devuelto."
+    },
+    {
+      "objective": "3.4",
+      "front": "Acciones de Environment Locking",
+      "back": "Acquire Lock, Release Lock, Query Lock."
+    },
+    {
+      "objective": "3.4",
+      "front": "Lock huérfano",
+      "back": "Lock que queda tomado porque el resource no pudo contactar la BD al acabar la sesión; se libera en System > Workflow > Environment Locks."
+    },
+    {
+      "objective": "3.4",
+      "front": "Delete Lock(s)",
+      "back": "Solo elimina locks libres; los tomados no se borran."
+    },
+    {
+      "objective": "3.4",
+      "front": "Requisitos de una Active Queue",
+      "back": "Proceso publicado, sin startup parameters, y un resource group existente."
+    },
+    {
+      "objective": "3.4",
+      "front": "Active queue: sesión que termina sin stop request",
+      "back": "Se decrementa el target y no se crea reemplazo."
+    },
+    {
+      "objective": "3.4",
+      "front": "Active queue: fallo al arrancar sesión",
+      "back": "Tras tres intentos abandona la sesión y decrementa el target."
+    },
+    {
+      "objective": "3.4",
+      "front": "Run Mode Foreground",
+      "back": "Solo convive con procesos Background; un solo Foreground a la vez."
+    },
+    {
+      "objective": "3.4",
+      "front": "Run Mode de un proceso",
+      "back": "El más restrictivo de los objetos que usa."
+    },
+    {
+      "objective": "3.4",
+      "front": "IsStopRequested()",
+      "back": "Función de entorno que devuelve True tras un Request Stop; se comprueba en una decision stage del bucle."
+    },
+    {
+      "objective": "3.4",
+      "front": "Exposure Session",
+      "back": "El data item puede verse y actualizarse desde Control Room."
+    },
+    {
+      "objective": "3.4",
+      "front": "Resource pool y sesiones",
+      "back": "Se crea una sola sesión en un miembro disponible; si no hay ninguno, no se crea."
+    }
+  ],
+  "questions": [
+    {
+      "id": "WQ-001",
+      "objective": "2.5",
+      "type": "single",
+      "difficulty": 1,
+      "basis": "documented-fact",
+      "question": "A loader process adds a new item with Add To Queue and does not supply a Defer Until value. In which workflow state is the item immediately after it is added?",
+      "options": [
+        "Deferred",
+        "Pending",
+        "Exception",
+        "Locked"
+      ],
+      "answer": [
+        1
+      ],
+      "explanation_es": "Correcta: Pending, el estado por defecto de un item recién añadido. Locked solo ocurre cuando un proceso lo obtiene con Get Next Item; Deferred requiere una fecha de diferimiento; Exception solo tras un intento fallido.",
+      "sources": [
+        {
+          "title": "Work Queues (Blue Prism Enterprise 7.5)",
+          "url": "https://documentation.blueprism.com/bp-7-5/en-us/helpQueues.htm"
+        }
+      ]
+    },
+    {
+      "id": "WQ-002",
+      "objective": "2.5",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "After go-live, a team notices that items were created with the wrong Key value because the queue Key field pointed to the wrong collection column. The items have not been worked yet. What is true?",
+      "options": [
+        "The Key of existing items cannot be changed; only items created after the Key field is corrected will use the new column",
+        "Changing the Key field in System Manager re-keys all pending items automatically",
+        "The Key can be edited from the Queue Management context menu in Control Room",
+        "The Key of existing items can be corrected with Update Status"
+      ],
+      "answer": [
+        0
+      ],
+      "explanation_es": "La documentación indica que la key no puede cambiarse una vez creado el item. Update Status cambia solo el Status; System Manager no re-genera keys; Control Room ofrece Copy Item Key, no editarla.",
+      "sources": [
+        {
+          "title": "Work Queues (Blue Prism Enterprise 7.5)",
+          "url": "https://documentation.blueprism.com/bp-7-5/en-us/helpQueues.htm"
+        },
+        {
+          "title": "Workflow – work queues (Blue Prism Enterprise 7.5)",
+          "url": "https://documentation.blueprism.com/bp-7-5/en-us/sysman-queues.html"
+        }
+      ]
+    },
+    {
+      "id": "WQ-003",
+      "objective": "2.5",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "A queue (default sort order) contains three pending items: Item A, priority 5, added at 08:00; Item B, priority 2, added at 09:00; Item C, priority 2, added at 10:00. Which item will the next Get Next Item call return?",
+      "options": [
+        "Any of the three, because order is not guaranteed",
+        "Item A, because it was added first",
+        "Item C, because it is the most recent",
+        "Item B"
+      ],
+      "answer": [
+        3
+      ],
+      "explanation_es": "Por defecto se ordena por prioridad (número menor = más prioridad) y luego FIFO. B y C tienen prioridad 2 (más alta que 5); entre ellas, B se añadió antes. A pierde por prioridad; C es más reciente; el orden sí está definido.",
+      "sources": [
+        {
+          "title": "Work queues (Blue Prism Enterprise 7.3)",
+          "url": "https://documentation.blueprism.com/bp-7-3/en-us/helpQueues.htm"
+        },
+        {
+          "title": "Work Queues (Blue Prism Enterprise 7.5)",
+          "url": "https://documentation.blueprism.com/bp-7-5/en-us/helpQueues.htm"
+        }
+      ]
+    },
+    {
+      "id": "WQ-004",
+      "objective": "2.5",
+      "type": "single",
+      "difficulty": 1,
+      "basis": "documented-fact",
+      "question": "A developer adds one item with Priority left empty and another with Priority = 1, at the same moment. Using the default ordering, which is retrieved first?",
+      "options": [
+        "They are retrieved in random order because priorities differ",
+        "The item with Priority 1, because empty priorities are treated as the lowest priority",
+        "The item with the empty Priority, because an empty priority defaults to 0",
+        "Neither; Add To Queue fails if Priority is empty"
+      ],
+      "answer": [
+        2
+      ],
+      "explanation_es": "Si Priority está vacía vale 0, que es la prioridad más alta, así que sale antes que la de prioridad 1. Una prioridad vacía no es la más baja, no provoca error y el orden es determinista.",
+      "sources": [
+        {
+          "title": "Work Queues (Blue Prism Enterprise 7.5)",
+          "url": "https://documentation.blueprism.com/bp-7-5/en-us/helpQueues.htm"
+        }
+      ]
+    },
+    {
+      "id": "WQ-005",
+      "objective": "2.5",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "A new queue is created with default settings. A worker marks an item with Mark Exception and Retry = True. What happens?",
+      "options": [
+        "A new pending attempt is created because Retry is True",
+        "No retry is created, because by default a queue does not retry items; the exception ends processing of that item",
+        "The item returns to Pending with the same attempt number",
+        "The item is automatically deferred for 24 hours"
+      ],
+      "answer": [
+        1
+      ],
+      "explanation_es": "Por defecto las colas no reintentan: la excepción es el final del procesamiento. Para que haya reintentos hay que configurar Maximum Attempts en System Manager. No vuelve a Pending ni se difiere automáticamente.",
+      "sources": [
+        {
+          "title": "Work Queues (Blue Prism Enterprise 7.5)",
+          "url": "https://documentation.blueprism.com/bp-7-5/en-us/helpQueues.htm"
+        },
+        {
+          "title": "Workflow – work queues (Blue Prism Enterprise 7.5)",
+          "url": "https://documentation.blueprism.com/bp-7-5/en-us/sysman-queues.html"
+        }
+      ]
+    },
+    {
+      "id": "WQ-006",
+      "objective": "2.5",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "A queue is configured to allow retries. A worker marks an item with an exception and a retry is generated. How does the retry appear in Control Room Queue Management?",
+      "options": [
+        "As a separate line for the same item, with an incremented attempt number",
+        "As a new item with a new Key value",
+        "It is hidden until the original exception line is deleted",
+        "The original line is overwritten and its attempt counter reset to 1"
+      ],
+      "answer": [
+        0
+      ],
+      "explanation_es": "Cuando un item se marca con excepción y la cola admite reintentos, se re-encola con el número de intento incrementado y cada intento es una línea distinta (View all attempts of this item). No se sobrescribe, conserva la key y no queda oculto.",
+      "sources": [
+        {
+          "title": "Queue management (Blue Prism Enterprise 7.5)",
+          "url": "https://documentation.blueprism.com/bp-7-5/en-us/control-queues.html"
+        }
+      ]
+    },
+    {
+      "id": "WQ-007",
+      "objective": "2.5",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "An item has reached the queue Maximum Attempts and is in Exception. The business confirms the root cause is fixed and wants it processed again. What can be done?",
+      "options": [
+        "Increase Maximum Attempts; the item automatically returns to Pending",
+        "Use Unlock Selected Case(s) to put it back in the queue",
+        "Call Mark Exception again from the process with Retry = True",
+        "Use Force Retry from the Queue Management context menu in Control Room, which overrides the maximum"
+      ],
+      "answer": [
+        3
+      ],
+      "explanation_es": "Al alcanzar el máximo no se pueden generar más reintentos desde el proceso, pero Force Retry en Control Room sobrepasa ese máximo. Mark Exception requiere que el item esté locked por el proceso; subir el máximo no re-encola items ya cerrados; Unlock solo libera locks.",
+      "sources": [
+        {
+          "title": "Queue management (Blue Prism Enterprise 7.5)",
+          "url": "https://documentation.blueprism.com/bp-7-5/en-us/control-queues.html"
+        }
+      ]
+    },
+    {
+      "id": "WQ-008",
+      "objective": "2.5",
+      "type": "single",
+      "difficulty": 3,
+      "basis": "documented-fact",
+      "question": "A controller selects ten exceptioned items in Control Room and chooses Force Retry. One of them already has a pending retry instance. What is the result?",
+      "options": [
+        "Nine retries are created and the tenth is skipped with a warning",
+        "Ten retries are created, including a duplicate for the item already pending",
+        "The operation aborts and none of the ten items receive a retry instance",
+        "The pending instance is deleted and replaced by a new retry"
+      ],
+      "answer": [
+        2
+      ],
+      "explanation_es": "Force Retry es todo-o-nada: si algún item no puede reintentarse (típicamente porque ya tiene instancia pendiente o está completado), se aborta y ninguno recibe reintento, con un mensaje de error explicativo.",
+      "sources": [
+        {
+          "title": "Queue management (Blue Prism Enterprise 7.5)",
+          "url": "https://documentation.blueprism.com/bp-7-5/en-us/control-queues.html"
+        }
+      ]
+    },
+    {
+      "id": "WQ-009",
+      "objective": "2.5",
+      "type": "multi",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "A controller uses Mark Selected Case(s) with Exception in Control Room on a queue configured with Maximum Attempts = 3. Which two statements are true? (Choose two.)",
+      "options": [
+        "Only pending or deferred items can be marked this way",
+        "Locked items can be marked this way to free them from a hung session",
+        "Completed items can be re-marked as exceptions for reporting",
+        "No retry is created, regardless of the queue retry configuration",
+        "A retry is created if fewer than 3 attempts have been used"
+      ],
+      "answer": [
+        0,
+        3
+      ],
+      "explanation_es": "Desde Control Room no se crea reintento nunca, sea cual sea la configuración, y solo se pueden marcar items Pending o Deferred (no los ya trabajados ni los Locked). Para items Locked se usa Unlock; los Completed no pueden marcarse.",
+      "sources": [
+        {
+          "title": "Queue management (Blue Prism Enterprise 7.5)",
+          "url": "https://documentation.blueprism.com/bp-7-5/en-us/control-queues.html"
+        }
+      ]
+    },
+    {
+      "id": "WQ-010",
+      "objective": "2.5",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "A process crashed while working an item and the item is still Locked although no session is running. What is the documented way to make it available again from Control Room?",
+      "options": [
+        "Unlock Selected Case(s)",
+        "Change Deferral Date to now",
+        "Pause and resume the queue",
+        "Delete Worked Case(s) from Selection"
+      ],
+      "answer": [
+        0
+      ],
+      "explanation_es": "Unlock Selected Case(s) elimina el lock inmediatamente y el item vuelve a estar disponible. Delete solo borra items trabajados; Change Deferral Date y Mark with Exception no aplican a Locked; pausar la cola no libera locks.",
+      "sources": [
+        {
+          "title": "Queue management (Blue Prism Enterprise 7.5)",
+          "url": "https://documentation.blueprism.com/bp-7-5/en-us/control-queues.html"
+        }
+      ]
+    },
+    {
+      "id": "WQ-011",
+      "objective": "2.5",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "Several items in a queue are Completed and others are in Exception, but some exceptioned lines remain after running Delete Worked Case(s) from Selection. What is the most likely reason?",
+      "options": [
+        "The queue must be paused before deletion",
+        "Only items without tags can be deleted",
+        "Exception items can never be deleted from Control Room",
+        "Those exception entries have a retry pending, which must be resolved before deletion"
+      ],
+      "answer": [
+        3
+      ],
+      "explanation_es": "Solo se borran items totalmente trabajados: Completed o Exception sin reintento pendiente. Si una línea Exception permanece, probablemente tiene un reintento pendiente que hay que resolver. No hay requisito de pausar ni restricción por tags.",
+      "sources": [
+        {
+          "title": "Queue management (Blue Prism Enterprise 7.5)",
+          "url": "https://documentation.blueprism.com/bp-7-5/en-us/control-queues.html"
+        }
+      ]
+    },
+    {
+      "id": "WQ-012",
+      "objective": "2.5",
+      "type": "single",
+      "difficulty": 1,
+      "basis": "documented-fact",
+      "question": "An operations team pauses a work queue in Control Room while worker sessions are still running. What do the workers experience when they call Get Next Item?",
+      "options": [
+        "They keep receiving items until the current batch is finished",
+        "An exception \"Queue paused\" is raised",
+        "Get Next Item returns nothing, as if the queue were empty",
+        "The sessions are stopped immediately"
+      ],
+      "answer": [
+        2
+      ],
+      "explanation_es": "Pausar una cola hace que Get Next no devuelva nada, como si estuviera vacía. No lanza excepción ni detiene sesiones; tampoco sigue entregando items.",
+      "sources": [
+        {
+          "title": "Queue management (Blue Prism Enterprise 7.5)",
+          "url": "https://documentation.blueprism.com/bp-7-5/en-us/control-queues.html"
+        },
+        {
+          "title": "Workflow – work queues (Blue Prism Enterprise 7.5)",
+          "url": "https://documentation.blueprism.com/bp-7-5/en-us/sysman-queues.html"
+        }
+      ]
+    },
+    {
+      "id": "WQ-013",
+      "objective": "2.5",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "In Control Room Queue Management, a user enters the tag filter: VIP; -Manual Review. Which items are displayed?",
+      "options": [
+        "Items that have the VIP tag or do not have the Manual Review tag",
+        "Items that have the VIP tag and do not have the Manual Review tag",
+        "Only items whose single tag is exactly \"VIP; -Manual Review\"",
+        "Items that have the VIP tag, sorted so that Manual Review items appear last"
+      ],
+      "answer": [
+        1
+      ],
+      "explanation_es": "Los términos separados por punto y coma se combinan con AND (no OR); un término sin símbolo equivale a + (incluir) y - excluye. Por eso solo aparecen items con VIP y sin Manual Review.",
+      "sources": [
+        {
+          "title": "Queue management (Blue Prism Enterprise 7.5)",
+          "url": "https://documentation.blueprism.com/bp-7-5/en-us/control-queues.html"
+        }
+      ]
+    },
+    {
+      "id": "WQ-014",
+      "objective": "2.5",
+      "type": "single",
+      "difficulty": 3,
+      "basis": "documented-fact",
+      "question": "A Control Room tag filter must show items with any tag that starts with \"Card: \" and contains \"Visa\" anywhere after it. Which filter term is correct?",
+      "options": [
+        "Card: *Visa*",
+        "Card: ?Visa?",
+        "+Card: Visa",
+        "Card: %Visa%"
+      ],
+      "answer": [
+        0
+      ],
+      "explanation_es": "En el filtro de tags * equivale a cualquier secuencia de caracteres y ? a un único carácter. % no es comodín; ? solo cubriría un carácter; +Card: Visa busca ese tag exacto.",
+      "sources": [
+        {
+          "title": "Queue management (Blue Prism Enterprise 7.5)",
+          "url": "https://documentation.blueprism.com/bp-7-5/en-us/control-queues.html"
+        }
+      ]
+    },
+    {
+      "id": "WQ-015",
+      "objective": "2.5",
+      "type": "single",
+      "difficulty": 3,
+      "basis": "documented-fact",
+      "question": "Some items carry the literal tag \"* Star *\". How should this be searched in the Control Room tag filter?",
+      "options": [
+        "\"* Star *\"",
+        "[*] Star [*]",
+        "\\* Star \\*",
+        "** Star **"
+      ],
+      "answer": [
+        3
+      ],
+      "explanation_es": "Para buscar asteriscos literales se escriben dos veces: ** Star **. No hay escape con barra, comillas ni corchetes (y para ? no existe mecanismo de escape).",
+      "sources": [
+        {
+          "title": "Queue management (Blue Prism Enterprise 7.5)",
+          "url": "https://documentation.blueprism.com/bp-7-5/en-us/control-queues.html"
+        }
+      ]
+    },
+    {
+      "id": "WQ-016",
+      "objective": "2.5",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "A team lead wants to see in Control Room only the second and third attempts of each item. Which value should be entered in the Attempt column filter?",
+      "options": [
+        ">=2;<=3",
+        "2-3",
+        "> 1, <=3",
+        "between 2 and 3"
+      ],
+      "answer": [
+        2
+      ],
+      "explanation_es": "El filtro numérico admite rangos con operadores separados por comas: > 1, <=3 muestra intentos 2 y 3. Guiones, between o punto y coma no son la sintaxis documentada.",
+      "sources": [
+        {
+          "title": "Queue management (Blue Prism Enterprise 7.5)",
+          "url": "https://documentation.blueprism.com/bp-7-5/en-us/control-queues.html"
+        }
+      ]
+    },
+    {
+      "id": "WQ-017",
+      "objective": "2.5",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "A supervisor filters Queue Management by Worktime while an item is still being worked, and the item shows 0 worktime. Why?",
+      "options": [
+        "Worktime is only calculated for completed items",
+        "Worktime is only updated once the item is released (deferred, completed or marked with an exception)",
+        "Worktime is recorded only when Statistic exposure is enabled",
+        "Worktime is calculated only for encrypted queues"
+      ],
+      "answer": [
+        1
+      ],
+      "explanation_es": "El work time solo se actualiza cuando el item se libera: defer, complete o exception. No depende de completar (las excepciones también), ni de exposure Statistic ni de cifrado.",
+      "sources": [
+        {
+          "title": "Queue management (Blue Prism Enterprise 7.5)",
+          "url": "https://documentation.blueprism.com/bp-7-5/en-us/control-queues.html"
+        }
+      ]
+    },
+    {
+      "id": "WQ-018",
+      "objective": "2.5",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "A security review requires that work item data is not stored in plain text in the Blue Prism database. What must be in place before enabling the Encrypted option on the queue?",
+      "options": [
+        "An Encryption Scheme configured for the environment",
+        "The Key field must be cleared",
+        "The queue must be configured as an active queue",
+        "A credential in Credential Manager named after the queue"
+      ],
+      "answer": [
+        0
+      ],
+      "explanation_es": "Por defecto los datos se guardan en texto plano; para cifrar la cola hace falta un Encryption Scheme configurado en el entorno. No depende de Credential Manager, ni de quitar el Key field ni de que sea active queue.",
+      "sources": [
+        {
+          "title": "Workflow – work queues (Blue Prism Enterprise 7.5)",
+          "url": "https://documentation.blueprism.com/bp-7-5/en-us/sysman-queues.html"
+        }
+      ]
+    },
+    {
+      "id": "WQ-019",
+      "objective": "2.5",
+      "type": "single",
+      "difficulty": 3,
+      "basis": "documented-fact",
+      "question": "In System Manager an encrypted queue shows its encryption scheme with \"Unresolved Key\" appended. What is the expected consequence?",
+      "options": [
+        "The queue switches automatically to the default scheme",
+        "Only Control Room filtering is affected",
+        "Items are stored unencrypted until the key is found",
+        "Work item operations in this queue are likely to fail"
+      ],
+      "answer": [
+        3
+      ],
+      "explanation_es": "Si no se encuentra la clave del esquema en el servidor, se añade Unresolved Key y las operaciones sobre items probablemente fallarán. No hay cambio automático a texto plano ni a otro esquema.",
+      "sources": [
+        {
+          "title": "Workflow – work queues (Blue Prism Enterprise 7.5)",
+          "url": "https://documentation.blueprism.com/bp-7-5/en-us/sysman-queues.html"
+        }
+      ]
+    },
+    {
+      "id": "WQ-020",
+      "objective": "2.5",
+      "type": "single",
+      "difficulty": 3,
+      "basis": "documented-fact",
+      "question": "An environment uses application server-based encryption. An external system must add items through the Blue Prism API work queue endpoints into a queue that has queue-level encryption enabled. What is documented?",
+      "options": [
+        "The API automatically disables encryption for API-added items",
+        "It works because the application server decrypts transparently",
+        "Queue-level encrypted queues are not supported through the API in this configuration; database-based encryption is required",
+        "It works only if the queue has no Key field"
+      ],
+      "answer": [
+        2
+      ],
+      "explanation_es": "Con cifrado basado en application server, los endpoints de work queue de la API solo admiten colas no cifradas; para colas cifradas a nivel de cola hay que configurar cifrado basado en base de datos.",
+      "sources": [
+        {
+          "title": "Workflow – work queues (Blue Prism Enterprise 7.5)",
+          "url": "https://documentation.blueprism.com/bp-7-5/en-us/sysman-queues.html"
+        }
+      ]
+    },
+    {
+      "id": "WQ-021",
+      "objective": "2.5",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "A runtime resource occasionally terminates unexpectedly and leaves items Locked. Which queue setting allows those items to be retried automatically when the resource restarts?",
+      "options": [
+        "Key field",
+        "Retry items in this queue in the event of an unexpected session termination",
+        "Active Queue",
+        "Encrypted"
+      ],
+      "answer": [
+        1
+      ],
+      "explanation_es": "Esa opción crea automáticamente un reintento del item que quedó Locked cuando el runtime resource se reinicia, sujeto al máximo de reintentos de la cola. Las otras opciones no tratan locks huérfanos.",
+      "sources": [
+        {
+          "title": "Workflow – work queues (Blue Prism Enterprise 7.5)",
+          "url": "https://documentation.blueprism.com/bp-7-5/en-us/sysman-queues.html"
+        },
+        {
+          "title": "Workflow – work queues (Blue Prism Enterprise 7.1)",
+          "url": "https://documentation.blueprism.com/bp-7-1/en-us/sysman-queues.html"
+        }
+      ]
+    },
+    {
+      "id": "WQ-022",
+      "objective": "2.5",
+      "type": "single",
+      "difficulty": 1,
+      "basis": "documented-fact",
+      "question": "An administrator tries to delete a queue in System Manager but the delete is refused. The queue still contains completed items from last month. What must be done first?",
+      "options": [
+        "Ensure all items are worked (or marked with an exception) and then deleted from the queue, because only empty queues can be deleted",
+        "Remove the Key field",
+        "Disable encryption",
+        "Pause the queue"
+      ],
+      "answer": [
+        0
+      ],
+      "explanation_es": "Solo se pueden borrar colas vacías: primero hay que asegurarse de que todos los items están trabajados (o marcados con excepción) y borrarlos. Pausar, quitar la key o el cifrado no lo permiten.",
+      "sources": [
+        {
+          "title": "Workflow – work queues (Blue Prism Enterprise 7.5)",
+          "url": "https://documentation.blueprism.com/bp-7-5/en-us/sysman-queues.html"
+        }
+      ]
+    },
+    {
+      "id": "WQ-023",
+      "objective": "2.5",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "best-practice",
+      "question": "A queue will hold patient records and auditors do not want patient identifiers visible in Control Room. How should the Key field be handled?",
+      "options": [
+        "Use the Status field instead, which is hidden in Control Room",
+        "Key fields are mandatory, so the queue cannot be used",
+        "Use the patient ID as key and rely on queue encryption to hide it",
+        "The Key field is optional; leave it unset (or use a non-identifying value) for confidential data"
+      ],
+      "answer": [
+        3
+      ],
+      "explanation_es": "La documentación indica que no es obligatorio definir key field, por ejemplo cuando la información es confidencial; la key se muestra en Control Room para monitorizar. El Status también es visible y la key no es obligatoria.",
+      "sources": [
+        {
+          "title": "Workflow – work queues (Blue Prism Enterprise 7.5)",
+          "url": "https://documentation.blueprism.com/bp-7-5/en-us/sysman-queues.html"
+        }
+      ]
+    },
+    {
+      "id": "WQ-024",
+      "objective": "2.5",
+      "type": "multi",
+      "difficulty": 3,
+      "basis": "documented-fact",
+      "question": "Which two actions on a work item cause the acting session to be associated with that item (so its log can be opened with View Log)? (Choose two.)",
+      "options": [
+        "Mark Completed",
+        "Copy Item Key to clipboard",
+        "Tag Item",
+        "Defer",
+        "Update Status"
+      ],
+      "answer": [
+        0,
+        3
+      ],
+      "explanation_es": "Las acciones que asocian la sesión al item son: añadirlo, Get Next, Defer, Mark Completed y Mark Exception. Tag Item y Update Status no están en la lista; Copy Item Key es solo de Control Room.",
+      "sources": [
+        {
+          "title": "Queue management (Blue Prism Enterprise 7.5)",
+          "url": "https://documentation.blueprism.com/bp-7-5/en-us/control-queues.html"
+        }
+      ]
+    },
+    {
+      "id": "WQ-025",
+      "objective": "2.5",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "best-practice",
+      "question": "A worker finds that the target system for an item is unavailable until 18:00 today because of a scheduled batch window. The item itself is valid. What is the most appropriate handling?",
+      "options": [
+        "Mark Exception with Retry = True so it is retried immediately",
+        "Defer the item until 18:00 so it is not selected before then",
+        "Mark Completed and add a new item at 18:00",
+        "Leave the item locked until 18:00"
+      ],
+      "answer": [
+        1
+      ],
+      "explanation_es": "Defer deja el item temporalmente no disponible hasta la fecha/hora indicada, que es exactamente el caso. El reintento inmediato fallaría de nuevo; Mark Completed falsea el resultado; dejarlo locked bloquea el item sin control.",
+      "sources": [
+        {
+          "title": "Queue management (Blue Prism Enterprise 7.5)",
+          "url": "https://documentation.blueprism.com/bp-7-5/en-us/control-queues.html"
+        },
+        {
+          "title": "Work Queues (Blue Prism Enterprise 7.5)",
+          "url": "https://documentation.blueprism.com/bp-7-5/en-us/helpQueues.htm"
+        }
+      ]
+    },
+    {
+      "id": "WQ-026",
+      "objective": "2.5",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "Process A has locked an item with Get Next Item. Process B, running in another session, tries to call Mark Completed on the same Item ID. What is documented?",
+      "options": [
+        "Only the process or VBO holding the lock can update the workflow state of the item",
+        "Process B succeeds only if it runs on the same resource",
+        "Process B succeeds if the queue is not encrypted",
+        "Process B succeeds because any session can update any item"
+      ],
+      "answer": [
+        0
+      ],
+      "explanation_es": "Solo el proceso/VBO que tiene el lock puede actualizar el workflow state; Mark Completed requiere que el item esté locked por el proceso que llama. No depende del resource ni del cifrado.",
+      "sources": [
+        {
+          "title": "Work Queues (Blue Prism Enterprise 7.5)",
+          "url": "https://documentation.blueprism.com/bp-7-5/en-us/helpQueues.htm"
+        },
+        {
+          "title": "Work Queues internal business object (SS&C Blue Prism WorkHQ docs – same Internal Work Queues object design; verify in Studio info icon)",
+          "url": "https://documentation.blueprism.com/workhq/en-us/design-studio/internal-business-objects/work-queues-business-object.htm"
+        }
+      ]
+    },
+    {
+      "id": "WQ-027",
+      "objective": "2.5",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "best-practice",
+      "question": "The business wants reports showing how many items failed for each exception type (e.g. Business: Invalid IBAN, System: Timeout) and to filter them in Control Room. What is the best approach?",
+      "options": [
+        "Create one queue per exception type",
+        "Store the exception type in a session variable",
+        "Write the exception type into the item Key",
+        "Tag the item with the exception type before marking it, using Tag Item"
+      ],
+      "answer": [
+        3
+      ],
+      "explanation_es": "Los tags sirven para categorizar y registrar detalles de procesamiento como el tipo de excepción, se filtran en Control Room y aparecen en el Performance Report. La key no puede cambiarse; una cola por tipo es excesivo; una session variable no queda en el item.",
+      "sources": [
+        {
+          "title": "Work Queues (Blue Prism Enterprise 7.5)",
+          "url": "https://documentation.blueprism.com/bp-7-5/en-us/helpQueues.htm"
+        },
+        {
+          "title": "Queue management (Blue Prism Enterprise 7.5)",
+          "url": "https://documentation.blueprism.com/bp-7-5/en-us/control-queues.html"
+        }
+      ]
+    },
+    {
+      "id": "WQ-028",
+      "objective": "2.5",
+      "type": "single",
+      "difficulty": 1,
+      "basis": "documented-fact",
+      "question": "Which action changes the free-text Status of a locked work item from a process?",
+      "options": [
+        "Get Item Data",
+        "Set Priority",
+        "Update Status",
+        "Tag Item"
+      ],
+      "answer": [
+        2
+      ],
+      "explanation_es": "Update Status modifica el campo Status (también editable con Edit Status en Control Room). Set Priority cambia la prioridad, Tag Item añade tags y Get Item Data solo lee.",
+      "sources": [
+        {
+          "title": "Queue management (Blue Prism Enterprise 7.5)",
+          "url": "https://documentation.blueprism.com/bp-7-5/en-us/control-queues.html"
+        },
+        {
+          "title": "Work Queues (Blue Prism Enterprise 7.5)",
+          "url": "https://documentation.blueprism.com/bp-7-5/en-us/helpQueues.htm"
+        }
+      ]
+    },
+    {
+      "id": "WQ-029",
+      "objective": "2.5",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "A user clicks Show Positions in Queue in Control Room. Which items have no position number?",
+      "options": [
+        "Items with priority 0",
+        "Items that have been worked or are currently deferred",
+        "Items that have tags",
+        "Items added in the last hour"
+      ],
+      "answer": [
+        1
+      ],
+      "explanation_es": "Los items pendientes reciben número (1 = el siguiente en salir); los trabajados o diferidos no tienen número de posición. Prioridad, tags o antigüedad no lo eliminan.",
+      "sources": [
+        {
+          "title": "Queue management (Blue Prism Enterprise 7.5)",
+          "url": "https://documentation.blueprism.com/bp-7-5/en-us/control-queues.html"
+        }
+      ]
+    },
+    {
+      "id": "WQ-030",
+      "objective": "2.5",
+      "type": "single",
+      "difficulty": 3,
+      "basis": "documented-fact",
+      "question": "In Blue Prism Enterprise 7.5, a worker calls Get Next Item with Sort Order = SLA. Item A has priority 5 and 10 minutes remaining on its SLA; Item B has priority 0 and 1 hour remaining. Which is selected first?",
+      "options": [
+        "Item A, because the SLA sort order ignores priority and picks the shortest remaining SLA",
+        "Item B, because it was added first",
+        "Neither; SLA sort order requires Set SLA on every item",
+        "Item B, because priority 0 is always selected first"
+      ],
+      "answer": [
+        0
+      ],
+      "explanation_es": "En v7.5 la opción SLA ordena solo por el SLA restante más corto e ignora la prioridad, así que gana A. Priority (Default) sí elegiría B. Esta opción de Sort Order no existe en versiones anteriores a 7.5.",
+      "sources": [
+        {
+          "title": "Work Queues (Blue Prism Enterprise 7.5)",
+          "url": "https://documentation.blueprism.com/bp-7-5/en-us/helpQueues.htm"
+        }
+      ]
+    },
+    {
+      "id": "WQ-031",
+      "objective": "2.5",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "A queue allows retries. A worker marks an item with Mark Exception, Retry = True and Keep Locked = True. What is the intended outcome?",
+      "options": [
+        "The retry is created as Deferred for the default interval",
+        "The item is completed and a copy is created in another queue",
+        "The original item stays locked and no retry is created",
+        "A retry instance is created and returned as New Item ID already locked to the current process, so it can be worked immediately"
+      ],
+      "answer": [
+        3
+      ],
+      "explanation_es": "Con Retry y Keep Locked, la nueva instancia de reintento se devuelve en New Item ID y queda bloqueada para el proceso actual (si Keep Locked es False queda Pending). Solo se crea si la cola permite más intentos. Verifica la ayuda de la acción en Studio (icono de información).",
+      "sources": [
+        {
+          "title": "Work Queues internal business object (SS&C Blue Prism WorkHQ docs – same Internal Work Queues object design; verify in Studio info icon)",
+          "url": "https://documentation.blueprism.com/workhq/en-us/design-studio/internal-business-objects/work-queues-business-object.htm"
+        },
+        {
+          "title": "Queue management (Blue Prism Enterprise 7.5)",
+          "url": "https://documentation.blueprism.com/bp-7-5/en-us/control-queues.html"
+        }
+      ]
+    },
+    {
+      "id": "WQ-032",
+      "objective": "2.5",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "A worker loop calls Get Next Item. How should the process detect that there is no more work available?",
+      "options": [
+        "Attempts output returns -1",
+        "Get Next Item raises an exception when the queue is empty",
+        "The Item ID output is empty when no item is available",
+        "The Status output is set to \"Empty\""
+      ],
+      "answer": [
+        2
+      ],
+      "explanation_es": "Get Next Item devuelve Item ID vacío si no hay item disponible; la práctica habitual es una decision stage que compruebe el Item ID. No lanza excepción, ni usa Status o Attempts como señal.",
+      "sources": [
+        {
+          "title": "Work Queues internal business object (SS&C Blue Prism WorkHQ docs – same Internal Work Queues object design; verify in Studio info icon)",
+          "url": "https://documentation.blueprism.com/workhq/en-us/design-studio/internal-business-objects/work-queues-business-object.htm"
+        }
+      ]
+    },
+    {
+      "id": "WQ-033",
+      "objective": "2.5",
+      "type": "multi",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "Which three items are documented elements of a work item that can be used to identify, order or categorize it? (Choose three.)",
+      "options": [
+        "Run Mode",
+        "Resource Pool",
+        "Key",
+        "Priority",
+        "Tags"
+      ],
+      "answer": [
+        2,
+        3,
+        4
+      ],
+      "explanation_es": "Un work item contiene key, prioridad, Status, tags y una colección de datos. Run Mode es propiedad de un business object y Resource Pool es una agrupación de resources; no son atributos del item.",
+      "sources": [
+        {
+          "title": "Work Queues (Blue Prism Enterprise 7.5)",
+          "url": "https://documentation.blueprism.com/bp-7-5/en-us/helpQueues.htm"
+        }
+      ]
+    },
+    {
+      "id": "WQ-034",
+      "objective": "3.4",
+      "type": "single",
+      "difficulty": 1,
+      "basis": "documented-fact",
+      "question": "Five digital workers run the same worker process against one queue at the same time. What prevents two of them from processing the same item?",
+      "options": [
+        "Get Next Item locks the returned item so other sessions cannot select or alter it",
+        "Environment Locking must wrap every Get Next Item call",
+        "The queue must be an active queue",
+        "Each worker must use a different Tag Filter"
+      ],
+      "answer": [
+        0
+      ],
+      "explanation_es": "Get Next Item bloquea el item para ese proceso/VBO en su sesión; los Locked no pueden ser seleccionados por otra sesión. No hacen falta tags distintos, ni environment locks, ni active queue para esto.",
+      "sources": [
+        {
+          "title": "Work Queues (Blue Prism Enterprise 7.5)",
+          "url": "https://documentation.blueprism.com/bp-7-5/en-us/helpQueues.htm"
+        },
+        {
+          "title": "Queue management (Blue Prism Enterprise 7.5)",
+          "url": "https://documentation.blueprism.com/bp-7-5/en-us/control-queues.html"
+        }
+      ]
+    },
+    {
+      "id": "WQ-035",
+      "objective": "3.4",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "best-practice",
+      "question": "A solution must read 20,000 invoices from a daily file and post them in an ERP using 4 digital workers. Which design best follows Blue Prism multi-bot guidance?",
+      "options": [
+        "Split the file into four files and schedule four different processes",
+        "Use Environment Locking around each file row",
+        "Each of the 4 workers reads the whole file and processes rows with an index range",
+        "One loader process adds each invoice as a work item to a queue; the 4 workers loop with Get Next Item until no item is returned"
+      ],
+      "answer": [
+        3
+      ],
+      "explanation_es": "El patrón loader/worker con una Work Queue reparte el trabajo y usa el locking de Get Next Item para que cada item lo trabaje un solo bot, con reporting y reintentos. Repartir por índices o dividir ficheros es frágil y sin control; un environment lock por fila serializa todo.",
+      "sources": [
+        {
+          "title": "Work Queues (Blue Prism Enterprise 7.5)",
+          "url": "https://documentation.blueprism.com/bp-7-5/en-us/helpQueues.htm"
+        },
+        {
+          "title": "Queue management (Blue Prism Enterprise 7.5)",
+          "url": "https://documentation.blueprism.com/bp-7-5/en-us/control-queues.html"
+        }
+      ]
+    },
+    {
+      "id": "WQ-036",
+      "objective": "3.4",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "best-practice",
+      "question": "The loader for a queue may be executed twice on the same day by a re-run of the schedule. Items are keyed by invoice number. How should the loader avoid creating duplicates?",
+      "options": [
+        "Set the same priority for every item",
+        "Rely on the queue rejecting duplicate keys automatically",
+        "Check Is Item In Queue for the key before calling Add To Queue",
+        "Pause the queue during loading"
+      ],
+      "answer": [
+        2
+      ],
+      "explanation_es": "La key no es única por obligación: la cola no rechaza duplicados. Is Item In Queue (por Key, con flags para pending/deferred/completed/terminated) permite comprobar antes de añadir. Pausar o la prioridad no evitan duplicados.",
+      "sources": [
+        {
+          "title": "Work Queues internal business object (SS&C Blue Prism WorkHQ docs – same Internal Work Queues object design; verify in Studio info icon)",
+          "url": "https://documentation.blueprism.com/workhq/en-us/design-studio/internal-business-objects/work-queues-business-object.htm"
+        },
+        {
+          "title": "Workflow – work queues (Blue Prism Enterprise 7.5)",
+          "url": "https://documentation.blueprism.com/bp-7-5/en-us/sysman-queues.html"
+        }
+      ]
+    },
+    {
+      "id": "WQ-037",
+      "objective": "3.4",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "Several digital workers must append results to the same shared network spreadsheet, and only one session may update it at a time. Which Blue Prism feature is designed for this?",
+      "options": [
+        "Work queue item locking",
+        "The Environment Locking internal business object",
+        "Exclusive Run Mode",
+        "Resource pools"
+      ],
+      "answer": [
+        1
+      ],
+      "explanation_es": "Environment Locking permite que una sesión bloquee el acceso a un recurso o sección crítica (el ejemplo documentado es un fichero de red compartido). El lock de items solo protege items; Exclusive afecta al resource local; un pool no serializa accesos.",
+      "sources": [
+        {
+          "title": "Environment locking (Blue Prism Enterprise 7.3)",
+          "url": "https://documentation.blueprism.com/bp-7-3/en-us/helpEnvironmentLocking.htm"
+        }
+      ]
+    },
+    {
+      "id": "WQ-038",
+      "objective": "3.4",
+      "type": "multi",
+      "difficulty": 1,
+      "basis": "documented-fact",
+      "question": "Which three actions are provided by the Environment Locking internal business object? (Choose three.)",
+      "options": [
+        "Wait For Lock",
+        "Force Unlock",
+        "Acquire Lock",
+        "Release Lock",
+        "Query Lock"
+      ],
+      "answer": [
+        2,
+        3,
+        4
+      ],
+      "explanation_es": "El objeto Environment Locking tiene exactamente 3 acciones: Acquire Lock, Release Lock y Query Lock. Wait For Lock y Force Unlock no existen (la liberación forzada se hace en System Manager).",
+      "sources": [
+        {
+          "title": "Environment locking (Blue Prism Enterprise 7.3)",
+          "url": "https://documentation.blueprism.com/bp-7-3/en-us/helpEnvironmentLocking.htm"
+        }
+      ]
+    },
+    {
+      "id": "WQ-039",
+      "objective": "3.4",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "A developer calls Acquire Lock with a lock name that has never been used in the environment. What happens?",
+      "options": [
+        "The action returns immediately without locking",
+        "The lock is created only after Release Lock is called",
+        "An exception is raised because the lock must be created in System Manager first",
+        "The lock is created automatically when it is acquired"
+      ],
+      "answer": [
+        3
+      ],
+      "explanation_es": "Un lock se crea automáticamente al adquirirse si no existe; solo se puede borrar desde el panel de Locking de System Manager.",
+      "sources": [
+        {
+          "title": "Environment locking (Blue Prism Enterprise 7.3)",
+          "url": "https://documentation.blueprism.com/bp-7-3/en-us/helpEnvironmentLocking.htm"
+        }
+      ]
+    },
+    {
+      "id": "WQ-040",
+      "objective": "3.4",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "A session holding an environment lock terminates because of an unhandled exception, and the resource keeps its database connection. What happens to the lock?",
+      "options": [
+        "It is deleted from the environment",
+        "It remains held until an administrator releases it",
+        "It is released, so other waiting sessions can acquire it",
+        "It is transferred to the next session started on the same resource"
+      ],
+      "answer": [
+        2
+      ],
+      "explanation_es": "Los locks están ligados a la sesión; si esta termina normalmente o por excepción se liberan. Solo quedan huérfanos si el resource no puede comunicarse con la BD (p. ej. caída del SO). No se transfieren ni se borran.",
+      "sources": [
+        {
+          "title": "Environment locking (Blue Prism Enterprise 7.3)",
+          "url": "https://documentation.blueprism.com/bp-7-3/en-us/helpEnvironmentLocking.htm"
+        }
+      ]
+    },
+    {
+      "id": "WQ-041",
+      "objective": "3.4",
+      "type": "single",
+      "difficulty": 3,
+      "basis": "documented-fact",
+      "question": "After a resource PC suffered an operating-system crash, an environment lock is still held and other sessions are waiting. What is the correct remediation?",
+      "options": [
+        "Restart any session on another resource; locks time out automatically after 24 hours",
+        "Use Release Lock(s) in the Environment Locking panel of System Manager (Workflow section)",
+        "Use Unlock Selected Case(s) in Control Room Queue Management",
+        "Delete the lock with Delete Lock(s) while it is still held"
+      ],
+      "answer": [
+        1
+      ],
+      "explanation_es": "Es un lock huérfano: no se libera automáticamente y se libera con Release Lock(s) en System Manager > Workflow > Environment Locks. Unlock Selected Case(s) es para work items; Delete Lock(s) no borra locks tomados; no hay timeout de 24h documentado.",
+      "sources": [
+        {
+          "title": "Environment locking (Blue Prism Enterprise 7.3)",
+          "url": "https://documentation.blueprism.com/bp-7-3/en-us/helpEnvironmentLocking.htm"
+        },
+        {
+          "title": "Environment Locking Maintenance (Blue Prism Enterprise 7.3)",
+          "url": "https://documentation.blueprism.com/bp-7-3/en-us/helpSystemManagerLocking.htm"
+        }
+      ]
+    },
+    {
+      "id": "WQ-042",
+      "objective": "3.4",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "An administrator selects several environment locks, some held and some free, and clicks Delete Lock(s). What happens?",
+      "options": [
+        "Only the free locks are deleted; held locks are not deleted",
+        "The held locks are released and then deleted",
+        "Nothing is deleted unless all selected locks are free",
+        "All selected locks are deleted"
+      ],
+      "answer": [
+        0
+      ],
+      "explanation_es": "Delete Lock(s) solo elimina locks libres; los que están tomados no se borran (y tampoco los adquiridos entre que se mostró la tabla y se pulsó Delete). Para soltar los tomados se usa Release Lock(s).",
+      "sources": [
+        {
+          "title": "Environment Locking Maintenance (Blue Prism Enterprise 7.3)",
+          "url": "https://documentation.blueprism.com/bp-7-3/en-us/helpSystemManagerLocking.htm"
+        }
+      ]
+    },
+    {
+      "id": "WQ-043",
+      "objective": "3.4",
+      "type": "multi",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "A team wants to configure an active queue. Which two are documented requirements? (Choose two.)",
+      "options": [
+        "The queue must be encrypted",
+        "The process must use only Background business objects",
+        "The assigned process must be published and must not rely on start-up parameters",
+        "A resource group must exist and be assigned to the queue",
+        "A resource pool must be assigned to the queue"
+      ],
+      "answer": [
+        2,
+        3
+      ],
+      "explanation_es": "Una active queue necesita el proceso (publicado y sin depender de startup parameters) y un resource group, que debe existir antes. Los resource pools no se recomiendan; ni el cifrado ni el Run Mode Background son requisitos.",
+      "sources": [
+        {
+          "title": "Active queues (Blue Prism Enterprise 7.3)",
+          "url": "https://documentation.blueprism.com/bp-7-3/en-us/active-queues.html"
+        },
+        {
+          "title": "Workflow – work queues (Blue Prism Enterprise 7.5)",
+          "url": "https://documentation.blueprism.com/bp-7-5/en-us/sysman-queues.html"
+        }
+      ]
+    },
+    {
+      "id": "WQ-044",
+      "objective": "3.4",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "An active queue target is lowered from 4 to 2 resources. How does the Active Queue Controller reduce the number of sessions?",
+      "options": [
+        "It kills the sessions with the fewest items worked",
+        "It immediately terminates the two newest sessions",
+        "It sends a stop request to the oldest sessions first; they stop when the process checks IsStopRequested()",
+        "It pauses the queue until only two sessions remain"
+      ],
+      "answer": [
+        2
+      ],
+      "explanation_es": "El controlador envía stop request a las sesiones más antiguas primero; quedan Stopping (siguen contando y no cogen trabajo nuevo) y paran de forma cooperativa cuando el proceso comprueba IsStopRequested(). No es una parada inmediata ni pausa la cola.",
+      "sources": [
+        {
+          "title": "Active queues (Blue Prism Enterprise 7.3)",
+          "url": "https://documentation.blueprism.com/bp-7-3/en-us/active-queues.html"
+        }
+      ]
+    },
+    {
+      "id": "WQ-045",
+      "objective": "3.4",
+      "type": "single",
+      "difficulty": 3,
+      "basis": "documented-fact",
+      "question": "An active queue has a target of 3. One of its sessions ends on its own (no stop request had been sent) because the process reached its end stage. What does the controller do?",
+      "options": [
+        "Starts a replacement session to keep 3 running",
+        "Decrements the target resource value and does not create a replacement session",
+        "Raises an alert and pauses the queue",
+        "Restarts the same session on the same resource"
+      ],
+      "answer": [
+        1
+      ],
+      "explanation_es": "Si una sesión termina antes de recibir stop request, el target se decrementa y no se crea reemplazo. Por eso el proceso de una active queue debe seguir trabajando mientras haya items y solo salir por IsStopRequested() o cola vacía.",
+      "sources": [
+        {
+          "title": "Active queues (Blue Prism Enterprise 7.3)",
+          "url": "https://documentation.blueprism.com/bp-7-3/en-us/active-queues.html"
+        }
+      ]
+    },
+    {
+      "id": "WQ-046",
+      "objective": "3.4",
+      "type": "single",
+      "difficulty": 3,
+      "basis": "documented-fact",
+      "question": "An active queue controller repeatedly fails to start a session on the resources of its group. What is documented?",
+      "options": [
+        "After three attempts it abandons the session and decrements the target value; the error is written to the Blue Prism event log",
+        "It falls back to any resource in the environment",
+        "It switches the queue to paused",
+        "It retries indefinitely every minute"
+      ],
+      "answer": [
+        0
+      ],
+      "explanation_es": "Si falla la creación o el arranque, prueba en otros resources; tras tres intentos abandona la sesión y decrementa el target, registrando el error en el event log de Windows. No reintenta indefinidamente ni usa resources fuera del grupo.",
+      "sources": [
+        {
+          "title": "Active queues (Blue Prism Enterprise 7.3)",
+          "url": "https://documentation.blueprism.com/bp-7-3/en-us/active-queues.html"
+        }
+      ]
+    },
+    {
+      "id": "WQ-047",
+      "objective": "3.4",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "An architect proposes assigning a resource group that contains a resource pool to an active queue. What does the documentation say?",
+      "options": [
+        "It is mandatory when using Login Agent",
+        "It doubles the number of sessions per resource",
+        "This is the recommended configuration for scaling",
+        "It is not recommended, because a pool is treated as a single resource and is removed from consideration after one session"
+      ],
+      "answer": [
+        3
+      ],
+      "explanation_es": "No se recomienda usar resource pools en active queues: el pool se trata como un único resource y tras una sesión deja de considerarse. Además los pools no se recomiendan con Login Agent.",
+      "sources": [
+        {
+          "title": "Active queues (Blue Prism Enterprise 7.3)",
+          "url": "https://documentation.blueprism.com/bp-7-3/en-us/active-queues.html"
+        },
+        {
+          "title": "Resource pools (Blue Prism Enterprise 7.3)",
+          "url": "https://documentation.blueprism.com/bp-7-3/en-us/helpResourcePools.htm"
+        }
+      ]
+    },
+    {
+      "id": "WQ-048",
+      "objective": "3.4",
+      "type": "single",
+      "difficulty": 1,
+      "basis": "documented-fact",
+      "question": "When an active queue needs to create a new session, which resource of the group does the controller choose first?",
+      "options": [
+        "A random resource",
+        "The resource with the lowest name alphabetically",
+        "The least busy resource",
+        "The resource that worked the most recent item"
+      ],
+      "answer": [
+        2
+      ],
+      "explanation_es": "El controlador crea sesiones usando primero el resource menos ocupado del resource group.",
+      "sources": [
+        {
+          "title": "Active queues (Blue Prism Enterprise 7.3)",
+          "url": "https://documentation.blueprism.com/bp-7-3/en-us/active-queues.html"
+        }
+      ]
+    },
+    {
+      "id": "WQ-049",
+      "objective": "3.4",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "A process uses three business objects: two with Run Mode Background and one with Run Mode Foreground. What is the Run Mode of the process and what can run alongside it on the same resource?",
+      "options": [
+        "Background; it can run with any other process",
+        "Foreground; it can run only alongside background processes, and only one foreground process can run at once",
+        "Exclusive; nothing else can run with it",
+        "Foreground; it can run with other foreground processes but not exclusive ones"
+      ],
+      "answer": [
+        1
+      ],
+      "explanation_es": "El Run Mode del proceso es el más restrictivo de sus objetos: Foreground. Un proceso Foreground solo puede ejecutarse junto a procesos Background y solo uno Foreground a la vez.",
+      "sources": [
+        {
+          "title": "Object information – Run Mode (Blue Prism Enterprise 7.3)",
+          "url": "https://documentation.blueprism.com/bp-7-3/en-us/frmStagePropertiesObjectInfo.htm"
+        }
+      ]
+    },
+    {
+      "id": "WQ-050",
+      "objective": "3.4",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "A resource is currently running a process whose Run Mode is Exclusive. A controller tries to start a second, Background process on the same resource. What is expected?",
+      "options": [
+        "It cannot run alongside, because an exclusive process cannot be run alongside any other process",
+        "It runs, but only in debug mode",
+        "It runs if the second process uses a different queue",
+        "It runs, because Background processes can run with anything"
+      ],
+      "answer": [
+        0
+      ],
+      "explanation_es": "Un proceso Exclusive no puede ejecutarse junto a ningún otro, y un Background puede convivir con todo excepto con Exclusive. La cola utilizada no influye.",
+      "sources": [
+        {
+          "title": "Object information – Run Mode (Blue Prism Enterprise 7.3)",
+          "url": "https://documentation.blueprism.com/bp-7-3/en-us/frmStagePropertiesObjectInfo.htm"
+        }
+      ]
+    },
+    {
+      "id": "WQ-051",
+      "objective": "3.4",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "best-practice",
+      "question": "Two different processes both automate desktop applications through the UI and are classified as Foreground. The business wants them to run at the same time. What is the correct scaling approach?",
+      "options": [
+        "Change one of the objects to Background without changing its actions",
+        "Wrap both processes in an environment lock",
+        "Run both on the same resource in separate sessions",
+        "Run them on separate resources, because only one foreground process can run at once on a resource"
+      ],
+      "answer": [
+        3
+      ],
+      "explanation_es": "Solo puede haber un proceso Foreground a la vez en un resource, así que para paralelizar hacen falta resources distintos. Marcar como Background un objeto que interactúa con la UI no es adecuado, y un environment lock los serializaría.",
+      "sources": [
+        {
+          "title": "Object information – Run Mode (Blue Prism Enterprise 7.3)",
+          "url": "https://documentation.blueprism.com/bp-7-3/en-us/frmStagePropertiesObjectInfo.htm"
+        }
+      ]
+    },
+    {
+      "id": "WQ-052",
+      "objective": "3.4",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "A controller uses Request Stop on a running worker session. What actually happens?",
+      "options": [
+        "The current item is automatically deferred",
+        "The session is terminated immediately, like Stop Selection",
+        "A flag is set on the session that the process can check with the IsStopRequested() environment function",
+        "All work queue items locked by the session are marked as exceptions"
+      ],
+      "answer": [
+        2
+      ],
+      "explanation_es": "Request Stop pide una parada segura: marca un flag que el proceso consulta con IsStopRequested(). La parada inmediata es Immediate Stop / Stop Selection. No marca ni difiere items automáticamente.",
+      "sources": [
+        {
+          "title": "Control Room (Blue Prism Enterprise 7.3)",
+          "url": "https://documentation.blueprism.com/bp-7-3/en-us/frmControlRoom.htm"
+        }
+      ]
+    },
+    {
+      "id": "WQ-053",
+      "objective": "3.4",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "best-practice",
+      "question": "A worker process loops through a queue. Where should the IsStopRequested() check be placed so that a safe stop never interrupts an item mid-transaction?",
+      "options": [
+        "Inside every action stage of the business objects",
+        "In a decision stage in the main loop, between items (after the item is marked and before getting the next one)",
+        "Only at the start page of the process",
+        "In the exception handler of the main page"
+      ],
+      "answer": [
+        1
+      ],
+      "explanation_es": "La documentación de active queues exige comprobar IsStopRequested() con una decision stage dentro del bucle principal, para salir limpiamente y no a mitad de transacción. Ponerlo en objetos no es posible/adecuado; solo al inicio no detectaría la petición.",
+      "sources": [
+        {
+          "title": "Active queues (Blue Prism Enterprise 7.3)",
+          "url": "https://documentation.blueprism.com/bp-7-3/en-us/active-queues.html"
+        },
+        {
+          "title": "Control Room (Blue Prism Enterprise 7.3)",
+          "url": "https://documentation.blueprism.com/bp-7-3/en-us/frmControlRoom.htm"
+        }
+      ]
+    },
+    {
+      "id": "WQ-054",
+      "objective": "3.4",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "Operations want to change a throttle value (e.g. maximum items per hour) of a running session without restarting it. Which data item Exposure allows the value to be viewed and updated from Control Room?",
+      "options": [
+        "Session",
+        "Statistic",
+        "None",
+        "Environment"
+      ],
+      "answer": [
+        0
+      ],
+      "explanation_es": "Exposure Session permite ver y actualizar el data item desde Control Room. Environment toma el valor del Environment Variable y no permite cambiarlo en la sesión; Statistic lo guarda en BD para reporting; None lo restringe a la sesión.",
+      "sources": [
+        {
+          "title": "Data item properties – Exposure (Blue Prism Enterprise 7.3)",
+          "url": "https://documentation.blueprism.com/bp-7-3/en-us/frmStagePropertiesData.htm"
+        }
+      ]
+    },
+    {
+      "id": "WQ-055",
+      "objective": "3.4",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "documented-fact",
+      "question": "A process is started on a resource pool from Control Room. How many sessions are created?",
+      "options": [
+        "One session on the pool controller only, which then runs the process locally",
+        "One session per pending item in the queue",
+        "One session on every member of the pool",
+        "A single session against one available resource in the pool"
+      ],
+      "answer": [
+        3
+      ],
+      "explanation_es": "Se crea una única sesión en un resource del pool; no se crea en todos los miembros. Si no hay ningún miembro disponible no se crea sesión.",
+      "sources": [
+        {
+          "title": "Resource pools (Blue Prism Enterprise 7.3)",
+          "url": "https://documentation.blueprism.com/bp-7-3/en-us/helpResourcePools.htm"
+        }
+      ]
+    },
+    {
+      "id": "WQ-056",
+      "objective": "3.4",
+      "type": "multi",
+      "difficulty": 3,
+      "basis": "documented-fact",
+      "question": "An administrator adds a resource that already has its own schedules to a new resource pool. Which two statements are true? (Choose two.)",
+      "options": [
+        "The resource can belong to only one pool",
+        "Existing schedules that address the resource directly will fail",
+        "The resource can still be targeted individually by Control Room",
+        "The pool can be renamed later to match the resource",
+        "Resource pools are the recommended option when using Login Agent"
+      ],
+      "answer": [
+        0,
+        1
+      ],
+      "explanation_es": "Un resource solo puede pertenecer a un pool y, una vez dentro, solo se usa a través del pool, por lo que los schedules que lo apuntaban directamente fallan. Los pools no pueden renombrarse y no se recomiendan con Login Agent.",
+      "sources": [
+        {
+          "title": "Resource pools (Blue Prism Enterprise 7.3)",
+          "url": "https://documentation.blueprism.com/bp-7-3/en-us/helpResourcePools.htm"
+        }
+      ]
+    },
+    {
+      "id": "WQ-057",
+      "objective": "3.4",
+      "type": "single",
+      "difficulty": 1,
+      "basis": "documented-fact",
+      "question": "A controller needs to start the same process on six resources at once from Control Room. What is the documented quick method?",
+      "options": [
+        "Start the process six times on the same resource",
+        "Select the resources (e.g. by dragging the mouse) and drag the process onto the selection",
+        "Create six copies of the process",
+        "Use Environment Locking to clone the session"
+      ],
+      "answer": [
+        1
+      ],
+      "explanation_es": "Para ejecutar un proceso en varios resources rápidamente se seleccionan varios resources y se arrastra el proceso sobre la selección.",
+      "sources": [
+        {
+          "title": "Control Room (Blue Prism Enterprise 7.3)",
+          "url": "https://documentation.blueprism.com/bp-7-3/en-us/frmControlRoom.htm"
+        }
+      ]
+    },
+    {
+      "id": "WQ-058",
+      "objective": "3.4",
+      "type": "single",
+      "difficulty": 2,
+      "basis": "best-practice",
+      "question": "A critical incident requires all worker bots to stop picking up new items from a queue immediately, while letting any item already in progress finish normally. Which action is most appropriate?",
+      "options": [
+        "Pause the queue in Control Room so Get Next Item returns nothing for all workers",
+        "Delete all pending items",
+        "Unlock all locked items",
+        "Immediate Stop on all sessions"
+      ],
+      "answer": [
+        0
+      ],
+      "explanation_es": "Pausar la cola hace que todos los workers la vean vacía (Get Next no devuelve nada) sin matar el item en curso. Immediate Stop interrumpe a mitad; borrar pendientes pierde trabajo; Unlock liberaría items en curso y podría causar doble procesamiento.",
+      "sources": [
+        {
+          "title": "Queue management (Blue Prism Enterprise 7.5)",
+          "url": "https://documentation.blueprism.com/bp-7-5/en-us/control-queues.html"
+        },
+        {
+          "title": "Workflow – work queues (Blue Prism Enterprise 7.5)",
+          "url": "https://documentation.blueprism.com/bp-7-5/en-us/sysman-queues.html"
+        }
+      ]
+    },
+    {
+      "id": "WQ-059",
+      "objective": "3.4",
+      "type": "single",
+      "difficulty": 3,
+      "basis": "best-practice",
+      "question": "In an active queue solution, workers end their session as soon as Get Next Item returns an empty Item ID, even during business hours when new items keep arriving. What side effect should the designer expect?",
+      "options": [
+        "The queue is automatically paused",
+        "Pending items are moved to another queue",
+        "None; the controller always restarts sessions to meet the target",
+        "Each session ending without a stop request decrements the target, so capacity drops and is not replaced automatically"
+      ],
+      "answer": [
+        3
+      ],
+      "explanation_es": "Según la documentación, si una sesión termina sin stop request previo se decrementa el target y no se crea reemplazo, de modo que la capacidad se pierde. Hay que diseñar el bucle teniendo esto en cuenta (p. ej. esperar y volver a consultar mientras no haya stop request).",
+      "sources": [
+        {
+          "title": "Active queues (Blue Prism Enterprise 7.3)",
+          "url": "https://documentation.blueprism.com/bp-7-3/en-us/active-queues.html"
+        }
+      ]
+    }
+  ],
+  "labs": [
+    {
+      "objective": "2.5",
+      "title_es": "Laboratorio 1: configuración de cola, reintentos y Control Room",
+      "steps_md": "1. En **System > Workflow > Work Queues** crea la cola **LAB_Invoices** con Key field `InvoiceNo` y **Maximum Attempts = 3**.\n2. Crea un proceso *Loader* con una colección (`InvoiceNo`, `Amount`) de 5 filas y llama a **Add To Queue** (Priority vacía en 3 filas, 5 en otra y 1 en otra; tags `Region: North` / `Region: South`).\n3. En **Control Room > Queue Management** pulsa **Show Positions in Queue** y comprueba que el orden es prioridad y luego FIFO (las de prioridad vacía = 0 salen primero).\n4. Crea un proceso *Worker* que haga Get Next Item → **Mark Exception** con Retry = True. Ejecútalo 3 veces sobre el mismo item y usa **View all attempts of this item**: verás 3 líneas con intento 1, 2 y 3 y que tras el tercero no hay más reintentos.\n5. Haz **Force Retry** sobre ese item y luego intenta Force Retry sobre una selección que incluya un item Completed: la operación entera debe abortar.\n6. Prueba los filtros: tags `Region: N*`, `-Region: South`, Attempt `> 1, <=3`.\n**Resultado esperado:** entiendes el orden, los intentos como líneas separadas y las reglas de Force Retry / Mark with Exception desde Control Room."
+    },
+    {
+      "objective": "2.5",
+      "title_es": "Laboratorio 2: defer, status, tags y bloqueo",
+      "steps_md": "1. En el Worker, tras Get Next Item, añade **Tag Item** (`Exception: Business`), **Update Status** (`Validado`) y **Defer** hasta dentro de 5 minutos.\n2. En Control Room comprueba que el item aparece diferido, sin número de posición, y que el **Worktime** se ha actualizado solo al liberarse.\n3. Lanza el Worker en debug y detenlo con el item **Locked**; desde una segunda sesión intenta **Mark Completed** con ese Item ID y observa el error (solo quien tiene el lock puede cambiar el estado).\n4. Libera el item con **Unlock Selected Case(s)**.\n5. Pausa la cola y ejecuta Get Next Item: el Item ID debe salir vacío.\n**Resultado esperado:** dominas los metadatos del item y el comportamiento del lock."
+    },
+    {
+      "objective": "3.4",
+      "title_es": "Laboratorio 3: múltiples workers, IsStopRequested y Environment Locking",
+      "steps_md": "1. Modifica el Worker para que haga un bucle: Get Next Item → si Item ID vacío salir → trabajar → Mark Completed → decision stage con **IsStopRequested()** → siguiente.\n2. Si tienes dos runtime resources (o el Learning Edition con 2 sesiones de procesos Background), lanza el Worker en ambos sobre la cola con 20 items y comprueba en Control Room que ningún item se trabaja dos veces.\n3. Usa **Request Stop** en una sesión y comprueba que termina el item actual y sale en la decision stage.\n4. Añade alrededor de la escritura en un CSV compartido **Acquire Lock** / **Release Lock** del objeto **Environment Locking** (revisa las entradas/salidas con el icono de información) y verifica en **System > Workflow > Environment Locks** quién tiene el lock.\n5. Mata una sesión mientras tiene el lock y comprueba que se libera; prueba **Release Lock(s)** y **Delete Lock(s)** (solo borra locks libres).\n6. Opcional: marca la cola como **Active Queue** con un resource group y cambia el target; observa que al bajarlo se envía stop request a las sesiones más antiguas.\n**Resultado esperado:** comprendes el locking de items vs. environment locks y la parada cooperativa."
+    }
+  ],
+  "open_doubts": [
+    "The official Work Queues Guide PDF (community.blueprism.com attachment) returned HTTP 403, so it could not be used. The Enterprise per-action reference (parameters/defaults of Mark Exception Retry/Keep Locked, Is Item In Queue, Get Item Data) is only in the Studio info icon; WQ questions on those actions cite the official SS&C WorkHQ Work Queues internal business object page (same design) and are limited to behaviour not version-specific. WorkHQ-specific limits (10 tags per item, priority -1000..1000, 1 MB per row) were deliberately excluded.",
+    "Whether the Get Next Item Tag Filter supports the * and ? wildcards (documented only for the Control Room tag filter) could not be confirmed officially; wildcard questions are framed on the Control Room filter only.",
+    "Environment Locking action parameters (Lock Name, Comment, Timeout, Token, Preferred Token) and behaviour on timeout (whether Acquire Lock returns an empty token or raises an exception) are not in the public docs (only in the Studio info icon); excluded from questions.",
+    "Exact semantics of Maximum Attempts (total attempts including the first vs. number of retries) are not stated unambiguously in the docs; no question depends on the exact count.",
+    "Default value of the Retry input of Mark Exception in Enterprise not confirmed (WorkHQ says retried if not specified); not used in questions.",
+    "SLA and Sort Order on Get Next Item exist from Blue Prism Enterprise 7.5 only; the single SLA question states the version explicitly."
+  ]
+}
