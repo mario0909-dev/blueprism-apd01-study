@@ -1,0 +1,24 @@
+{
+  "name": "APD01 Prep · Blue Prism Professional Developer",
+  "short_name": "APD01 Prep",
+  "description": "Preparación no oficial del examen Blue Prism Professional Developer (APD01): temario, flashcards, laboratorios y simulacros.",
+  "lang": "es",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#f4f6fa",
+  "theme_color": "#0b5cab",
+  "categories": ["education", "productivity"],
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ],
+  "shortcuts": [
+    { "name": "Simulacro", "url": "./#/simulacro" },
+    { "name": "Flashcards", "url": "./#/flashcards" },
+    { "name": "Repasar fallos", "url": "./#/fallos" }
+  ]
+}
